@@ -4,6 +4,7 @@ Thin HTTP layer — delegates to CoachChatService.
 """
 
 import logging
+import uuid
 
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
@@ -68,9 +69,22 @@ def mark_chat_status(request, consultation_id):
         return Response({"error": "Payload JSON tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         new_status = str(request.data.get("status", "read")).strip()
-        message_ids = request.data.get("message_ids")
-        if message_ids is not None and not isinstance(message_ids, list):
-            message_ids = None
+        raw_message_ids = request.data.get("message_ids")
+        message_ids = None
+        if raw_message_ids is not None:
+            if not isinstance(raw_message_ids, list):
+                return Response({"error": "message_ids harus berupa daftar UUID."}, status=status.HTTP_400_BAD_REQUEST)
+            if len(raw_message_ids) > 200:
+                return Response({"error": "message_ids maksimal 200 item."}, status=status.HTTP_400_BAD_REQUEST)
+            validated_ids: list[str] = []
+            for raw_id in raw_message_ids:
+                if not isinstance(raw_id, str):
+                    return Response({"error": "Setiap item message_ids harus berupa UUID valid."}, status=status.HTTP_400_BAD_REQUEST)
+                try:
+                    validated_ids.append(str(uuid.UUID(raw_id.strip())))
+                except ValueError:
+                    return Response({"error": "Setiap item message_ids harus berupa UUID valid."}, status=status.HTTP_400_BAD_REQUEST)
+            message_ids = validated_ids or None
         result = CoachChatService.mark_chat_status(
             str(consultation_id),
             request.user,

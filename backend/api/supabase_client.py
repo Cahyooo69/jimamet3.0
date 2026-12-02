@@ -413,6 +413,83 @@ def _is_safe_storage_path(bucket: str, object_path: str) -> bool:
     return all(_STORAGE_SEGMENT_RE.fullmatch(seg) is not None for seg in segments)
 
 
+def _adapt_pg_value(col: str, val):
+    """Adapt dict/list values for psycopg JSONB and pgvector columns."""
+    if isinstance(val, dict):
+        from psycopg.types.json import Jsonb
+
+        return Jsonb(val)
+    if isinstance(val, list):
+        if col == "embedding" or col.endswith("_embedding"):
+            return "[" + ",".join(f"{float(x):.6f}" for x in val) + "]"
+        from psycopg.types.json import Jsonb
+
+        return Jsonb(val)
+    return val
+
+
+def _build_upsert_sql(sql_mod, table: str, rows: list[dict], on_conflict: str):
+    _validate_table(table)
+    if not rows:
+        raise ValueError("Cannot UPSERT empty row list.")
+    cols = [_validate_ident(k) for k in rows[0].keys()]
+    col_set = set(cols)
+    for row in rows[1:]:
+        if set(row.keys()) != col_set:
+            raise ValueError("All rows in upsert must share identical columns.")
+
+    conflict_cols = [_validate_ident(c.strip()) for c in (on_conflict or "").split(",") if c.strip()]
+    if not conflict_cols:
+        raise ValueError("UPSERT requires at least one on_conflict column.")
+
+    col_sql = sql_mod.SQL(", ").join(sql_mod.Identifier(c) for c in cols)
+    row_tpl = sql_mod.SQL("({})").format(
+        sql_mod.SQL(", ").join(
+            sql_mod.SQL("%s::vector") if (c == "embedding" or c.endswith("_embedding")) else sql_mod.Placeholder()
+            for c in cols
+        )
+    )
+    values_sql = sql_mod.SQL(", ").join(row_tpl for _ in rows)
+    values = [_adapt_pg_value(c, row[c]) for row in rows for c in cols]
+
+    conflict_sql = sql_mod.SQL(", ").join(sql_mod.Identifier(c) for c in conflict_cols)
+    update_cols = [c for c in cols if c not in conflict_cols]
+    if update_cols:
+        set_sql = sql_mod.SQL(", ").join(
+            sql_mod.SQL("{c} = EXCLUDED.{c}").format(c=sql_mod.Identifier(c)) for c in update_cols
+        )
+        action_sql = sql_mod.SQL("DO UPDATE SET {}").format(set_sql)
+    else:
+        action_sql = sql_mod.SQL("DO NOTHING")
+
+    query = sql_mod.SQL("INSERT INTO public.{} ({}) VALUES {} ON CONFLICT ({}) {} RETURNING *").format(
+        sql_mod.Identifier(table),
+        col_sql,
+        values_sql,
+        conflict_sql,
+        action_sql,
+    )
+    return query, values
+
+
+def _build_rpc_sql(sql_mod, fn_name: str, params: dict | None):
+    _validate_ident(fn_name)
+    arg_parts = []
+    values = []
+    for k, v in (params or {}).items():
+        _validate_ident(k)
+        if (k == "embedding" or k.endswith("_embedding")) and isinstance(v, list):
+            arg_parts.append(sql_mod.SQL("{} => %s::vector").format(sql_mod.Identifier(k)))
+        else:
+            arg_parts.append(sql_mod.SQL("{} => %s").format(sql_mod.Identifier(k)))
+        values.append(_adapt_pg_value(k, v))
+    query = sql_mod.SQL("SELECT * FROM public.{}({})").format(
+        sql_mod.Identifier(fn_name),
+        sql_mod.SQL(", ").join(arg_parts),
+    )
+    return query, values
+
+
 def _build_delete_sql(sql_mod, table: str, match: dict | None = None, *, params: dict | None = None, returning_id: bool = False):
     _validate_table(table)
     if match is not None:
@@ -784,11 +861,22 @@ class SupabaseClient:
         return True
 
     def upsert(self, table: str, data: list | dict, on_conflict: str = "doc_key") -> list | dict:
-        """UPSERT one or multiple rows using PostgREST merge-duplicates."""
+        """UPSERT one or multiple rows (direct PostgreSQL ON CONFLICT or PostgREST merge-duplicates)."""
         _validate_table(table)
         if on_conflict:
             for col in on_conflict.split(","):
                 _validate_ident(col.strip())
+        if self.uses_postgres:
+            rows_in = data if isinstance(data, list) else [data]
+            if not rows_in:
+                return []
+            from psycopg import sql as pg_sql
+
+            query, values = _build_upsert_sql(pg_sql, table, rows_in, on_conflict)
+            rows = self._run_pg("UPSERT", table, lambda conn: conn.execute(query, values).fetchall())
+            normalized = [_normalize_row(r) for r in rows]
+            return normalized if isinstance(data, list) else (normalized[0] if normalized else {})
+
         headers = {"Prefer": "resolution=merge-duplicates,return=representation"}
         resp = self._session.post(
             self._url(table),
@@ -801,8 +889,15 @@ class SupabaseClient:
         return resp.json()
 
     def rpc(self, fn_name: str, params: dict = None) -> list:
-        """Invoke a PostgreSQL RPC function via PostgREST."""
+        """Invoke a PostgreSQL RPC function (direct PostgreSQL or PostgREST)."""
         _validate_ident(fn_name)
+        if self.uses_postgres:
+            from psycopg import sql as pg_sql
+
+            query, values = _build_rpc_sql(pg_sql, fn_name, params)
+            rows = self._run_pg("RPC", fn_name, lambda conn: conn.execute(query, values).fetchall())
+            return [_normalize_row(r) for r in rows]
+
         url = f"{self.rest_url}/rpc/{fn_name}"
         resp = self._session.post(
             url,

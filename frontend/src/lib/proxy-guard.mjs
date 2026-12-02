@@ -237,7 +237,7 @@ export function isValidIp(ip) {
  * validate it strictly as IPv4/IPv6, and only then attach X-Proxy-Secret.
  * Never falls back to client-spoofable CF-Connecting-IP or X-Real-IP headers.
  *
- * @param {Request} request
+ * @param {{ headers: Pick<Headers, "get">, url: string }} request
  * @param {Record<string, string | undefined>} [env]
  * @returns {Record<string, string>}
  */
@@ -352,7 +352,7 @@ export async function readBoundedBody(stream, maxBytes) {
  * Honors explicit COOKIE_SECURE override, then inspects X-Forwarded-Proto / request URL
  * so HTTP-only VPS IP deployments still accept login cookies while HTTPS stays Secure.
  *
- * @param {Request} [request]
+ * @param {{ headers: Pick<Headers, "get">, url: string }} [request]
  * @param {Record<string, string | undefined>} [env]
  * @returns {boolean}
  */

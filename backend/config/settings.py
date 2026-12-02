@@ -229,6 +229,8 @@ REST_FRAMEWORK = {
         "detect_food": "30/min",
         "detect_frame": "180/min",
         "detect_video": "5/min",
+        "rag_search": "60/min",
+        "rag_sync": "5/min",
     },
 }
 

@@ -2395,6 +2395,57 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertIn(r"^api/health/$", parsed_redir["exempt"])
         self.assertIn(r"^api/ready/$", parsed_redir["exempt"])
 
+    def test_direct_pg_upsert_rpc_and_mark_chat_status_message_ids_validation(self):
+        from psycopg import sql as pg_sql
+        from api.supabase_client import _build_upsert_sql, _build_rpc_sql
+        from api.controllers.coach_chat_controller import mark_chat_status
+
+        q_upsert, v_upsert = _build_upsert_sql(
+            pg_sql,
+            "rag_documents",
+            [
+                {
+                    "doc_key": "food:sate_ayam",
+                    "doc_type": "food_nutrition",
+                    "title": "Sate Ayam",
+                    "content": "Energi 250 kkal",
+                    "metadata": {"source": "TKPI"},
+                    "embedding": [0.1, 0.2],
+                }
+            ],
+            "doc_key",
+        )
+        sql_text = q_upsert.as_string()
+        self.assertIn("ON CONFLICT", sql_text)
+        self.assertIn("DO UPDATE SET", sql_text)
+        self.assertIn("%s::vector", sql_text)
+        self.assertEqual(v_upsert[-1], "[0.100000,0.200000]")
+
+        q_rpc, v_rpc = _build_rpc_sql(
+            pg_sql,
+            "match_rag_documents",
+            {"query_embedding": [0.5, 0.5], "match_threshold": 0.3, "match_count": 5},
+        )
+        rpc_text = q_rpc.as_string()
+        self.assertIn("match_rag_documents", rpc_text)
+        self.assertIn("%s::vector", rpc_text)
+        self.assertEqual(v_rpc[0], "[0.500000,0.500000]")
+
+        # Reject non-UUID or oversized message_ids at HTTP boundary
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        factory = APIRequestFactory()
+        bad_req = factory.post(
+            "/api/consultations/00000000-0000-0000-0000-000000000002/chat/status/",
+            {"status": "read", "message_ids": ["not-a-uuid,id.eq.1"]},
+            format="json",
+        )
+        force_authenticate(bad_req, user=self.patient_a)
+        self.assertEqual(
+            mark_chat_status(bad_req, "00000000-0000-0000-0000-000000000002").status_code,
+            400,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

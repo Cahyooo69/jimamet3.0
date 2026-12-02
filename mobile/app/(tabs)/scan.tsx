@@ -210,6 +210,7 @@ export default function ScanScreen() {
   const askedPermissionRef = useRef(false);
   const capturingRef = useRef(false);
   const pickingRef = useRef(false);
+  const liveCapturePromiseRef = useRef<Promise<unknown> | null>(null);
   const lastLiveFrameRef = useRef<{
     uri: string;
     base64: string;
@@ -429,10 +430,15 @@ export default function ScanScreen() {
 
         try {
           // shortcut: expo-camera has no raw YUV frame callback; silent downsampled takePictureAsync drives live detection until react-native-vision-camera is adopted
-          const photo = await cameraRef.current.takePictureAsync({
+          const captureTask = cameraRef.current.takePictureAsync({
             quality: 0.35,
             shutterSound: false,
           });
+          liveCapturePromiseRef.current = captureTask;
+          const photo = await captureTask;
+          if (liveCapturePromiseRef.current === captureTask) {
+            liveCapturePromiseRef.current = null;
+          }
           if (cancelled || !photo?.uri || capturingRef.current || pickingRef.current) {
             continue;
           }
@@ -477,6 +483,7 @@ export default function ScanScreen() {
             };
           }
         } catch {
+          liveCapturePromiseRef.current = null;
           // Transient camera/network error during flip or focus transition; back off briefly
           await sleep(400);
         }
@@ -628,7 +635,7 @@ export default function ScanScreen() {
   };
 
   const captureRealtime = async () => {
-    if (!cameraRef.current || !cameraReady || capturing) return;
+    if (!cameraRef.current || !cameraReady || capturing || capturingRef.current) return;
 
     // Instant lock-in if real-time detection just identified a dish with nutrition data
     const freshFrame = lastLiveFrameRef.current;
@@ -636,8 +643,14 @@ export default function ScanScreen() {
       return;
     }
 
+    capturingRef.current = true;
     setCapturing(true);
     try {
+      // Wait for any in-flight background live frame capture so Android CameraX never overlaps takePictureAsync
+      if (liveCapturePromiseRef.current) {
+        await liveCapturePromiseRef.current.catch(() => {});
+      }
+      if (!cameraRef.current) return;
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.8,
         shutterSound: false,
@@ -650,6 +663,7 @@ export default function ScanScreen() {
     } catch {
       showDialog({ title: 'Error', message: 'Gagal mengambil gambar dari kamera.', tone: 'danger' });
     } finally {
+      capturingRef.current = false;
       setCapturing(false);
     }
   };

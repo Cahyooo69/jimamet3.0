@@ -2,10 +2,12 @@
 
 from datetime import datetime, timezone
 import logging
+import re
 
 from api.supabase_client import supabase
 
 logger = logging.getLogger(__name__)
+_SAFE_MSG_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class ConsultationMessageModel:
@@ -102,7 +104,12 @@ class ConsultationMessageModel:
             params["status"] = "in.(pending,sent,delivered)"
 
         if message_ids:
-            cleaned_ids = [str(mid).strip() for mid in message_ids if str(mid).strip()]
+            cleaned_ids = []
+            for mid in message_ids[:200]:
+                candidate = str(mid).strip()
+                if not _SAFE_MSG_ID_RE.fullmatch(candidate):
+                    raise ValueError("Invalid message_id format.")
+                cleaned_ids.append(candidate)
             if cleaned_ids:
                 params["id"] = f"in.({','.join(cleaned_ids)})"
 

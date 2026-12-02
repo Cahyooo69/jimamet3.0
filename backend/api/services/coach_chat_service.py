@@ -157,7 +157,7 @@ class CoachChatService:
             message_ids=message_ids,
         )
         updated_ids = [str(row.get("id")) for row in updated if isinstance(row, dict) and row.get("id")]
-        if updated_ids or message_ids:
+        if updated_ids:
             broadcast_consultation_event(
                 str(consultation_id),
                 {
@@ -165,7 +165,7 @@ class CoachChatService:
                     "status": new_status,
                     "actor": reader_role,
                     "target_sender": target_sender,
-                    "message_ids": updated_ids or (message_ids or []),
+                    "message_ids": updated_ids,
                     "handled_by": (k.get("handled_by") or "").strip(),
                     "handled_by_id": str(k.get("handled_by_id") or "").strip(),
                 },

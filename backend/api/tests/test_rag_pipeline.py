@@ -308,30 +308,47 @@ class TestRAGControllerEndpoints(unittest.TestCase):
         self.factory = APIRequestFactory()
 
     def test_rag_status_endpoint(self):
+        req_unauth = self.factory.get("/api/rag/status/")
+        self.assertIn(rag_status_api(req_unauth).status_code, (401, 403))
+
         req = self.factory.get("/api/rag/status/")
+        force_authenticate(req, user=DummyAuthUser(role="user"))
         resp = rag_status_api(req)
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.data["initialized"])
         self.assertIn("total_documents", resp.data)
 
     def test_rag_search_endpoint_validation_and_results(self):
+        req_unauth = self.factory.get("/api/rag/search/?q=ayam")
+        self.assertIn(rag_search_api(req_unauth).status_code, (401, 403))
+
+        user = DummyAuthUser(role="user")
         req_bad = self.factory.get("/api/rag/search/?q=")
+        force_authenticate(req_bad, user=user)
         self.assertEqual(rag_search_api(req_bad).status_code, 400)
 
         req_long = self.factory.get("/api/rag/search/?q=" + ("a" * 305))
+        force_authenticate(req_long, user=user)
         self.assertEqual(rag_search_api(req_long).status_code, 400)
 
         req_type = self.factory.get("/api/rag/search/?q=ayam&type=invalid_type")
+        force_authenticate(req_type, user=user)
         self.assertEqual(rag_search_api(req_type).status_code, 400)
 
         req_k = self.factory.get("/api/rag/search/?q=ayam&k=abc")
+        force_authenticate(req_k, user=user)
         self.assertEqual(rag_search_api(req_k).status_code, 400)
 
         with patch.object(EmbeddingService, "embed_query", return_value=None):
             req_ok = self.factory.get("/api/rag/search/?q=sate+ayam+tinggi+protein&k=4")
+            force_authenticate(req_ok, user=user)
             resp_ok = rag_search_api(req_ok)
         self.assertEqual(resp_ok.status_code, 200)
         self.assertGreater(len(resp_ok.data["results"]), 0)
+
+    def test_rag_embeddings_path_honors_env_override_for_readonly_vps(self):
+        with patch.dict(os.environ, {"RAG_EMBEDDINGS_PATH": "/var/lib/jimamet-backend/rag_embeddings_768.npz"}):
+            self.assertEqual(RAGService._embeddings_path(), "/var/lib/jimamet-backend/rag_embeddings_768.npz")
 
     def test_rag_sync_requires_nutritionist_auth_and_triggers_sync(self):
         req_unauth = self.factory.post("/api/rag/sync/")

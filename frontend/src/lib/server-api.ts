@@ -1,5 +1,6 @@
-import { cookies } from "next/headers";
+import { cookies, headers as nextHeaders } from "next/headers";
 import { DJANGO_API, readPortalToken } from "@/app/api/auth/_cookies";
+import { buildTrustedProxyHeaders } from "@/lib/proxy-guard.mjs";
 
 type PortalRole = "user" | "ahli_gizi";
 
@@ -21,7 +22,7 @@ export async function serverApiFetch<T>(
   portal: PortalRole | null = null
 ): Promise<ServerApiResult<T>> {
   try {
-    const cookieStore = await cookies();
+    const [cookieStore, incomingHeaders] = await Promise.all([cookies(), nextHeaders()]);
     const token = readPortalToken(cookieStore, portal);
 
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
@@ -29,6 +30,7 @@ export async function serverApiFetch<T>(
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      ...buildTrustedProxyHeaders({ headers: incomingHeaders, url: "" }),
       ...(options.headers as Record<string, string>),
     };
 

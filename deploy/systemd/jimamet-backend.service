@@ -19,6 +19,7 @@ Environment=XDG_CACHE_HOME=/var/cache/jimamet-backend
 Environment=YOLO_CONFIG_DIR=/var/lib/jimamet-backend/.config/Ultralytics
 Environment=MPLCONFIGDIR=/var/cache/jimamet-backend/matplotlib
 Environment=VALIDATED_FOODS_SQLITE_PATH=/var/lib/jimamet-backend/validated_foods.sqlite3
+Environment=RAG_EMBEDDINGS_PATH=/var/lib/jimamet-backend/rag_embeddings_768.npz
 Environment="OPENCV_FFMPEG_CAPTURE_OPTIONS=protocol_whitelist;file"
 ExecStart=__APP_DIR__/backend/venv/bin/python -m daphne -b 127.0.0.1 -p 8000 config.asgi:application
 Restart=on-failure

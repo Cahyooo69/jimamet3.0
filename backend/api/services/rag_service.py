@@ -221,13 +221,19 @@ class RAGService:
         return docs
 
     @classmethod
+    def _embeddings_path(cls) -> str:
+        override = os.getenv("RAG_EMBEDDINGS_PATH", "").strip()
+        return override if override else cls.LOCAL_EMBEDDINGS_PATH
+
+    @classmethod
     def _load_local_embeddings_cache(cls, documents: List[Dict[str, Any]]) -> Optional[np.ndarray]:
         """Load precomputed 768-dim embeddings from local `.npz` if available."""
-        if not os.path.exists(cls.LOCAL_EMBEDDINGS_PATH):
+        emb_path = cls._embeddings_path()
+        if not os.path.exists(emb_path):
             return None
 
         try:
-            data = np.load(cls.LOCAL_EMBEDDINGS_PATH, allow_pickle=False)
+            data = np.load(emb_path, allow_pickle=False)
             keys = data["doc_keys"].tolist()
             hashes = data["content_hashes"].tolist()
             vectors = data["embeddings"].astype(np.float32)
@@ -252,7 +258,7 @@ class RAGService:
                     "[RAGService] Loaded %d/%d cached dense embeddings from %s",
                     matched,
                     len(documents),
-                    cls.LOCAL_EMBEDDINGS_PATH,
+                    emb_path,
                 )
                 return aligned
         except Exception as exc:
@@ -373,7 +379,9 @@ class RAGService:
         threshold: float = 0.25,
     ) -> Optional[List[Dict[str, Any]]]:
         """Query Supabase `match_rag_documents` RPC with automatic cooldown on error."""
-        if not getattr(settings, "SUPABASE_REST_URL", "") or not getattr(settings, "SUPABASE_KEY", ""):
+        if not supabase.uses_postgres and (
+            not getattr(settings, "SUPABASE_REST_URL", "") or not getattr(settings, "SUPABASE_KEY", "")
+        ):
             return None
 
         now = time.monotonic()
@@ -747,7 +755,8 @@ class RAGService:
         def _save_npz_checkpoint():
             if not save_local:
                 return
-            os.makedirs(os.path.dirname(cls.LOCAL_EMBEDDINGS_PATH), exist_ok=True)
+            emb_path = cls._embeddings_path()
+            os.makedirs(os.path.dirname(emb_path), exist_ok=True)
             saved_keys = []
             saved_hashes = []
             saved_vecs = []
@@ -759,7 +768,7 @@ class RAGService:
                     saved_vecs.append(entry[1])
             if saved_keys:
                 np.savez_compressed(
-                    cls.LOCAL_EMBEDDINGS_PATH,
+                    emb_path,
                     doc_keys=np.array(saved_keys),
                     content_hashes=np.array(saved_hashes),
                     embeddings=np.asarray(saved_vecs, dtype=np.float32),

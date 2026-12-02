@@ -372,4 +372,15 @@ test("Kategori E: isValidIp and buildTrustedProxyHeaders ignore CF-Connecting-IP
     "X-Forwarded-For": "203.0.113.42",
     "X-Proxy-Secret": "shared-secret",
   });
+
+  // Server Components passing Next.js ReadonlyHeaders ({ headers, url: "" }) preserve HTTPS + real IP + proxy secret
+  const ssrHeaders = new Headers({
+    "x-forwarded-proto": "https",
+    "x-forwarded-for": "198.51.100.7",
+  });
+  assert.deepEqual(buildTrustedProxyHeaders({ headers: ssrHeaders, url: "" }, { ...env, COOKIE_SECURE: "true" }), {
+    "X-Forwarded-Proto": "https",
+    "X-Forwarded-For": "198.51.100.7",
+    "X-Proxy-Secret": "shared-secret",
+  });
 });

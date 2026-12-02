@@ -113,3 +113,11 @@ class DetectFrameRateThrottle(UserRateThrottle):
 
 class DetectVideoRateThrottle(UserRateThrottle):
     scope = "detect_video"
+
+
+class RagSearchRateThrottle(UserRateThrottle):
+    scope = "rag_search"
+
+
+class RagSyncRateThrottle(UserRateThrottle):
+    scope = "rag_sync"
