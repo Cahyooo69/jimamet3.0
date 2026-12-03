@@ -1093,6 +1093,17 @@ class TestSecurityAndCoreFixes(unittest.TestCase):
         self.assertEqual(body["data"], [])
         self.assertEqual(body["detections"], [])
         self.assertTrue(body["person_detected"])
+        self.assertNotEqual(body["message"], "Deteksi berhasil")
+
+        # Empty non-person detection must never report "Deteksi berhasil"
+        upload_empty = SimpleUploadedFile("bottle.jpg", buf.getvalue(), content_type="image/jpeg")
+        with patch(
+            "api.controllers.detection_controller.DetectionService.detect_frame",
+            return_value={"detections": [], "person_detected": False},
+        ):
+            resp_empty = self.client.post("/api/detect-food/", {"image": upload_empty}, format="multipart")
+        self.assertEqual(resp_empty.status_code, 200)
+        self.assertIn("tidak terdeteksi", resp_empty.json()["message"].lower())
 
         # Oversized base64 frame (>10MB binary / >14MB base64) must return 413
         oversized = "A" * (int(10 * 1024 * 1024 * 1.4) + 64)

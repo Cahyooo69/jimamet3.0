@@ -74,13 +74,20 @@ def detect_food_api(request):
             fast_mode=fast_mode,
         )
         predictions = frame_result.get("detections", [])
+        person_detected = bool(frame_result.get("person_detected", False))
+        if predictions:
+            message = "Deteksi berhasil"
+        elif person_detected:
+            message = "Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda."
+        else:
+            message = "Makanan tidak terdeteksi. Pastikan objek makanan terlihat jelas atau gunakan pencarian manual."
         return Response(
             {
                 "status": "success",
-                "message": "Deteksi berhasil",
+                "message": message,
                 "data": predictions,
                 "detections": predictions,
-                "person_detected": bool(frame_result.get("person_detected", False)),
+                "person_detected": person_detected,
             },
             status=status.HTTP_200_OK,
         )

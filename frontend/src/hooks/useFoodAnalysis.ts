@@ -240,8 +240,10 @@ export function useFoodAnalysis() {
           }
         } else if (ok && data?.person_detected) {
           alert("Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda.");
+        } else if (ok && data?.status === "success") {
+          alert("Makanan tidak terdeteksi. Pastikan objek makanan terlihat jelas atau gunakan pencarian manual.");
         } else {
-          alert(data?.message || "Makanan tidak terdeteksi: Pastikan objek makanan terlihat jelas.");
+          alert(data?.message || data?.error || data?.detail || "Gagal memproses deteksi gambar.");
         }
       } catch (err) {
         console.error(err);
@@ -273,7 +275,11 @@ export function useFoodAnalysis() {
       setSelectedFile(null);
     }
 
-    if (snap.topDetection) {
+    const topSource = snap.topDetection?.nutrition?.source;
+    const hasValidFastNutrition =
+      Boolean(snap.topDetection) && topSource !== "unmatched" && topSource !== "unavailable";
+
+    if (snap.topDetection && hasValidFastNutrition) {
       setUploadDetections(snap.detections);
       applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
       const currentDets = snap.detections;
