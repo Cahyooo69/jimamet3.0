@@ -232,7 +232,11 @@ export function useFoodAnalysis() {
           applyBaseResult(buildAnalysisResultFromDetection(top));
 
           if (uploadCanvasRef.current) {
-            drawDetections(uploadCanvasRef.current, predictions, top.food_name);
+            const canvas = uploadCanvasRef.current;
+            const imgEl = canvas.parentElement?.querySelector("img");
+            canvas.width = imgEl?.naturalWidth || canvas.clientWidth || 800;
+            canvas.height = imgEl?.naturalHeight || canvas.clientHeight || 600;
+            drawDetections(canvas, predictions, top.food_name);
           }
         } else if (ok && data?.person_detected) {
           alert("Terdeteksi wajah/orang, bukan makanan. Silakan unggah foto hidangan makanan Anda.");
@@ -270,13 +274,15 @@ export function useFoodAnalysis() {
     }
 
     if (snap.topDetection) {
+      setUploadDetections(snap.detections);
       applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
       const currentDets = snap.detections;
+      const isMirrored = Boolean(snap.isMirrored);
       setTimeout(() => {
         if (uploadCanvasRef.current) {
           uploadCanvasRef.current.width = snap.width;
           uploadCanvasRef.current.height = snap.height;
-          drawDetections(uploadCanvasRef.current, currentDets, snap.topDetection?.food_name || null, false);
+          drawDetections(uploadCanvasRef.current, currentDets, snap.topDetection?.food_name || null, isMirrored);
         }
       }, 150);
     } else if (snap.personDetected) {
@@ -293,18 +299,30 @@ export function useFoodAnalysis() {
     const snap = video.captureVideoFrame();
     if (!snap) return;
 
+    if (!snap.topDetection) {
+      alert("Tidak ada makanan terdeteksi pada detik video ini. Coba geser ke frame lain.");
+      return;
+    }
+
+    video.resetVideo();
     setSelectedImage(snap.snapshotUrl);
+    setFileName("Frame Video");
+    setUploadDetections(snap.detections);
     try {
       setSelectedFile(dataUrlToFile(snap.snapshotUrl, "video-frame.jpg"));
     } catch {
       setSelectedFile(null);
     }
 
-    if (snap.topDetection) {
-      applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
-    } else {
-      alert("Tidak ada makanan terdeteksi pada detik video ini. Coba geser ke frame lain.");
-    }
+    applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
+    const currentDets = snap.detections;
+    setTimeout(() => {
+      if (uploadCanvasRef.current) {
+        uploadCanvasRef.current.width = snap.width;
+        uploadCanvasRef.current.height = snap.height;
+        drawDetections(uploadCanvasRef.current, currentDets, snap.topDetection?.food_name || null, false);
+      }
+    }, 150);
   }, [video, applyBaseResult]);
 
   const scanEntireVideo = useCallback(async () => {
@@ -328,20 +346,25 @@ export function useFoodAnalysis() {
   const saveToHistory = useCallback(async () => {
     if (!result) return;
     setSaveStatus("saving");
-    const { ok, data } = await apiCreateFoodRecord({
-      food_name: result.foodName,
-      calories: result.calories,
-      protein: result.nutrients.find((n) => n.name === "Protein")?.value || 0,
-      carbs: result.nutrients.find((n) => n.name === "Karbohidrat")?.value || 0,
-      fat: result.nutrients.find((n) => n.name === "Lemak")?.value || 0,
-      fiber: result.nutrients.find((n) => n.name === "Serat")?.value || 0,
-      sugar: result.nutrients.find((n) => n.name === "Gula")?.value || 0,
-      image_url: selectedImage || undefined,
-    });
-    if (!ok) {
-      alert(data?.error || "Gagal menyimpan makanan ke riwayat.");
+    try {
+      const { ok, data } = await apiCreateFoodRecord({
+        food_name: result.foodName,
+        calories: result.calories,
+        protein: result.nutrients.find((n) => n.name === "Protein")?.value || 0,
+        carbs: result.nutrients.find((n) => n.name === "Karbohidrat")?.value || 0,
+        fat: result.nutrients.find((n) => n.name === "Lemak")?.value || 0,
+        fiber: result.nutrients.find((n) => n.name === "Serat")?.value || 0,
+        sugar: result.nutrients.find((n) => n.name === "Gula")?.value || 0,
+        image_url: selectedImage || undefined,
+      });
+      if (!ok) {
+        alert(data?.error || data?.detail || "Gagal menyimpan makanan ke riwayat.");
+      }
+      setSaveStatus(ok ? "saved" : "");
+    } catch {
+      alert("Gagal terhubung ke server saat menyimpan riwayat.");
+      setSaveStatus("");
     }
-    setSaveStatus(ok ? "saved" : "");
   }, [result, selectedImage]);
 
   return {

@@ -14,7 +14,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import Colors, { Fonts } from '@/constants/Colors';
 import { showDialog } from '@/components/AppDialog';
-import { apiListChat, apiSendChat, getWsConsultationUrl } from '@/lib/api';
+import { apiListChat, apiMarkChatStatus, apiSendChat, getWsConsultationUrl } from '@/lib/api';
 import {
   ConsultationItem,
   ConsultationChatMessage,
@@ -49,17 +49,27 @@ export function ConsultationRoom({
   const wsRef = useRef<WebSocket | null>(null);
   const statusMeta = getConsultationStatusMeta(consultation);
 
+  const markNutritionistMessagesRead = (list: ConsultationChatMessage[]) => {
+    const unreadIds = list
+      .filter((m) => m.sender === 'nutritionist' && m.status !== 'read' && m.id)
+      .map((m) => m.id);
+    if (unreadIds.length > 0) {
+      apiMarkChatStatus(consultation.id, 'read', unreadIds).catch(() => {});
+    }
+  };
+
   const fetchHistory = async (scroll = false) => {
     setError(null);
     try {
       const { ok, data } = await apiListChat(consultation.id);
       if (ok && Array.isArray(data)) {
         setChats(data);
+        markNutritionistMessagesRead(data);
         if (scroll) {
           setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
         }
       } else {
-        setError((data as { error?: string })?.error || 'Gagal memuat pesan konsultasi.');
+        setError((data as { error?: string; detail?: string })?.error || (data as { detail?: string })?.detail || 'Gagal memuat pesan konsultasi.');
       }
     } catch {
       setError('Gagal terhubung ke server untuk memuat pesan.');
@@ -109,6 +119,8 @@ export function ConsultationRoom({
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasConnectedOnce = false;
     let attempt = 0;
 
     const clearHeartbeat = () => {
@@ -116,12 +128,28 @@ export function ConsultationRoom({
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
+      if (pongTimeoutTimer) {
+        clearTimeout(pongTimeoutTimer);
+        pongTimeoutTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled) return;
+      const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
+      attempt += 1;
+      reconnectTimer = setTimeout(connect, delay);
     };
 
     const connect = async () => {
       try {
         const wsUrl = await getWsConsultationUrl(consultation.id);
         if (cancelled) return;
+        if (!wsUrl) {
+          setWsConnected(false);
+          scheduleReconnect();
+          return;
+        }
         const ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
@@ -129,11 +157,22 @@ export function ConsultationRoom({
           if (!cancelled) {
             setWsConnected(true);
             onRefreshStatus();
+            if (hasConnectedOnce) {
+              // Backfill any messages, edits, or status updates missed while disconnected
+              fetchHistory(false);
+            }
+            hasConnectedOnce = true;
             clearHeartbeat();
             heartbeatTimer = setInterval(() => {
               if (ws.readyState === WebSocket.OPEN) {
                 try {
                   ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+                  if (pongTimeoutTimer) clearTimeout(pongTimeoutTimer);
+                  pongTimeoutTimer = setTimeout(() => {
+                    try {
+                      ws.close();
+                    } catch {}
+                  }, 10000);
                 } catch {}
               }
             }, WS_HEARTBEAT_INTERVAL_MS);
@@ -144,6 +183,13 @@ export function ConsultationRoom({
           if (cancelled) return;
           try {
             const data = JSON.parse(event.data);
+            if (data.type === 'pong') {
+              if (pongTimeoutTimer) {
+                clearTimeout(pongTimeoutTimer);
+                pongTimeoutTimer = null;
+              }
+              return;
+            }
             if (data.type === 'chat_message') {
               setChats((prev) => {
                 if (prev.some((m) => m.id === data.id && data.id !== '')) return prev;
@@ -154,15 +200,38 @@ export function ConsultationRoom({
                     sender: data.sender,
                     message: data.message,
                     sent_at: data.sent_at || new Date().toISOString(),
+                    status: data.sender === 'nutritionist' ? 'read' : data.status || 'sent',
                   },
                 ];
               });
+              if (data.sender === 'nutritionist' && data.id) {
+                apiMarkChatStatus(consultation.id, 'read', [String(data.id)]).catch(() => {});
+              }
               setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+            } else if (data.type === 'message_status') {
+              const idSet =
+                Array.isArray(data.message_ids) && data.message_ids.length > 0
+                  ? new Set<string>(data.message_ids.map(String))
+                  : null;
+              const rank: Record<string, number> = { pending: 0, sent: 1, delivered: 2, read: 3 };
+              setChats((prev) =>
+                prev.map((m) => {
+                  if (m.sender !== data.target_sender) return m;
+                  if (idSet && !idSet.has(m.id)) return m;
+                  const curRank = rank[m.status || 'sent'] ?? 1;
+                  const nextRank = rank[data.status] ?? 1;
+                  return nextRank > curRank ? { ...m, status: data.status } : m;
+                })
+              );
             } else if (data.type === 'chat_edited' && data.id) {
               setChats((prev) =>
                 prev.map((m) =>
                   m.id === data.id
-                    ? { ...m, message: data.message ?? m.message }
+                    ? {
+                        ...m,
+                        message: data.message ?? m.message,
+                        edited_at: data.edited_at || new Date().toISOString(),
+                      }
                     : m
                 )
               );
@@ -183,9 +252,7 @@ export function ConsultationRoom({
             if (event.code === 4404) onRefreshStatus();
             return;
           }
-          const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
-          attempt += 1;
-          reconnectTimer = setTimeout(connect, delay);
+          scheduleReconnect();
         };
 
         ws.onerror = () => {
@@ -196,9 +263,7 @@ export function ConsultationRoom({
       } catch {
         if (cancelled) return;
         setWsConnected(false);
-        const delay = Math.min(2000 * Math.pow(2, attempt), 30000);
-        attempt += 1;
-        reconnectTimer = setTimeout(connect, delay);
+        scheduleReconnect();
       }
     };
 
@@ -227,10 +292,17 @@ export function ConsultationRoom({
         try {
           const { ok, data } = await apiListChat(consultation.id);
           if (ok && Array.isArray(data)) {
+            markNutritionistMessagesRead(data);
             setChats((prev) => {
-              const lastPrev = prev[prev.length - 1]?.id;
-              const lastNext = data[data.length - 1]?.id;
-              return data.length !== prev.length || lastPrev !== lastNext ? data : prev;
+              if (prev.length !== data.length) return data;
+              const changed = data.some(
+                (m: ConsultationChatMessage, i: number) =>
+                  prev[i]?.id !== m.id ||
+                  prev[i]?.message !== m.message ||
+                  prev[i]?.status !== m.status ||
+                  prev[i]?.edited_at !== m.edited_at
+              );
+              return changed ? data : prev;
             });
           }
         } catch {}
@@ -276,7 +348,7 @@ export function ConsultationRoom({
         onRefreshStatus();
         showDialog({
           title: 'Error',
-          message: data?.error || 'Gagal mengirim pesan ke ahli gizi.',
+          message: data?.error || data?.detail || 'Gagal mengirim pesan ke ahli gizi.',
           tone: 'danger',
         });
       }
@@ -402,7 +474,15 @@ export function ConsultationRoom({
                     {msg.message}
                   </Text>
                   <Text style={[styles.bubbleTime, isUser ? styles.bubbleTimeUser : styles.bubbleTimeAi]}>
+                    {msg.edited_at ? '(diedit) · ' : ''}
                     {formatTime(msg.sent_at)}
+                    {isUser
+                      ? msg.status === 'read'
+                        ? '  ✓✓ Dibaca'
+                        : msg.status === 'delivered'
+                          ? '  ✓✓'
+                          : '  ✓'
+                      : ''}
                   </Text>
                 </View>
               </View>

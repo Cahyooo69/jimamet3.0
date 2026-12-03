@@ -44,11 +44,16 @@ export default async function DashboardPage() {
   const progress = calculateMacroProgress(summary);
   const displayName = user?.full_name?.split(" ")[0] || user?.username || "Pasien";
 
+  const proteinTarget = summaryRes.data?.target_protein || DEFAULT_PROTEIN_TARGET;
+  const carbTarget = summaryRes.data?.target_carbs || DEFAULT_CARB_TARGET;
+  const fatTarget = summaryRes.data?.target_fat || DEFAULT_FAT_TARGET;
+  const fiberTarget = summaryRes.data?.target_fiber || DEFAULT_FIBER_TARGET;
+
   const macroProgressBars = [
-    { name: "Protein", value: progress.protein, target: DEFAULT_PROTEIN_TARGET, unit: "g", color: "#c85a32" },
-    { name: "Karbohidrat", value: progress.carbs, target: DEFAULT_CARB_TARGET, unit: "g", color: "#d9822b" },
-    { name: "Lemak", value: progress.fat, target: DEFAULT_FAT_TARGET, unit: "g", color: "#2b6f77" },
-    { name: "Serat", value: Math.round((summary.total_fiber || 0) * 10) / 10, target: DEFAULT_FIBER_TARGET, unit: "g", color: "#588157" },
+    { name: "Protein", value: progress.protein, target: proteinTarget, unit: "g", color: "#c85a32" },
+    { name: "Karbohidrat", value: progress.carbs, target: carbTarget, unit: "g", color: "#d9822b" },
+    { name: "Lemak", value: progress.fat, target: fatTarget, unit: "g", color: "#2b6f77" },
+    { name: "Serat", value: Math.round((summary.total_fiber || 0) * 10) / 10, target: fiberTarget, unit: "g", color: "#588157" },
   ];
 
   const meals = (summary.meals || []) as DashboardMeal[];
@@ -92,9 +97,9 @@ export default async function DashboardPage() {
       <DashboardTelemetryStrip
         progress={progress}
         targets={{
-          protein: DEFAULT_PROTEIN_TARGET,
-          carbs: DEFAULT_CARB_TARGET,
-          fat: DEFAULT_FAT_TARGET,
+          protein: proteinTarget,
+          carbs: carbTarget,
+          fat: fatTarget,
         }}
       />
 

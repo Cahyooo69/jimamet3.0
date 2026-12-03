@@ -93,6 +93,8 @@ const FOOD_LABEL_MAP: Record<string, string> = {
 
 export function formatFoodLabel(rawLabel: string): string {
     const key = rawLabel.toLowerCase().trim();
+    const underscoreKey = key.replace(/\s+/g, "_");
     if (FOOD_LABEL_MAP[key]) return FOOD_LABEL_MAP[key];
+    if (FOOD_LABEL_MAP[underscoreKey]) return FOOD_LABEL_MAP[underscoreKey];
     return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

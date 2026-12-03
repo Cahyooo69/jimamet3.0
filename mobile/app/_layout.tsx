@@ -13,7 +13,7 @@ import {
 
 import Colors from '@/constants/Colors';
 import { AppDialogProvider } from '@/components/AppDialog';
-import { getAuthToken, apiGetMe, onAuthStateChange, onUnauthorized } from '@/lib/api';
+import { getAuthToken, apiGetMe, apiLogout, onAuthStateChange, onUnauthorized } from '@/lib/api';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -69,8 +69,15 @@ export default function RootLayout() {
         const authed = Boolean(token);
         setIsAuthenticated(authed);
         if (authed) {
-          // Validate stored token in background; 401 triggers onUnauthorized automatically
-          apiGetMe().catch(() => {});
+          // Validate stored token in background; 401 triggers onUnauthorized, nutritionist tokens are evicted
+          apiGetMe()
+            .then((res) => {
+              const role = res?.data?.role;
+              if (res?.ok && (role === 'nutritionist' || role === 'ahli_gizi')) {
+                apiLogout().catch(() => {});
+              }
+            })
+            .catch(() => {});
         }
       } catch (e) {
         console.warn('Auth check error:', e);

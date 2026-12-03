@@ -250,10 +250,12 @@ export function buildTrustedProxyHeaders(request, env = process.env) {
     .at(-1)
     ?.trim()
     .toLowerCase();
+  const cookieSecure = env.COOKIE_SECURE?.trim().toLowerCase();
   if (
     incomingProto === "https" ||
     request.url.startsWith("https://") ||
-    shouldUseSecureCookie(request, env)
+    cookieSecure === "true" ||
+    cookieSecure === "1"
   ) {
     headers["X-Forwarded-Proto"] = "https";
   }

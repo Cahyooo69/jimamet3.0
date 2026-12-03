@@ -373,6 +373,18 @@ test("Kategori E: isValidIp and buildTrustedProxyHeaders ignore CF-Connecting-IP
     "X-Proxy-Secret": "shared-secret",
   });
 
+  // Spoofed leftmost X-Forwarded-Proto ("https, http") must NOT promote HTTP backend traffic to https
+  const spoofedProtoChain = new Request("http://127.0.0.1:3000/api/auth/login", {
+    headers: {
+      "x-forwarded-proto": "https, http",
+      "x-forwarded-for": "203.0.113.42",
+    },
+  });
+  assert.deepEqual(buildTrustedProxyHeaders(spoofedProtoChain, env), {
+    "X-Forwarded-For": "203.0.113.42",
+    "X-Proxy-Secret": "shared-secret",
+  });
+
   // Server Components passing Next.js ReadonlyHeaders ({ headers, url: "" }) preserve HTTPS + real IP + proxy secret
   const ssrHeaders = new Headers({
     "x-forwarded-proto": "https",

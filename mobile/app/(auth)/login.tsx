@@ -149,21 +149,28 @@ export default function AuthScreen() {
     setIsLoading(true);
 
     try {
+      const parseOptionalNum = (raw: string, integer = false): number | undefined => {
+        const cleaned = raw.trim().replace(',', '.');
+        if (!cleaned) return undefined;
+        const val = integer ? parseInt(cleaned, 10) : parseFloat(cleaned);
+        return Number.isFinite(val) && val > 0 ? val : undefined;
+      };
+
       const { ok, data } = await apiRegister({
         full_name: registerForm.full_name.trim(),
         email: registerForm.email.trim(),
         username: registerForm.username.trim(),
         password: registerForm.password,
-        age: registerForm.age ? parseInt(registerForm.age, 10) : undefined,
-        weight: registerForm.weight ? parseFloat(registerForm.weight) : undefined,
-        height: registerForm.height ? parseFloat(registerForm.height) : undefined,
+        age: parseOptionalNum(registerForm.age, true),
+        weight: parseOptionalNum(registerForm.weight),
+        height: parseOptionalNum(registerForm.height),
         activity_level: registerForm.activity_level,
       });
 
       if (ok) {
         setSuccess('Akun berhasil dibuat...');
       } else {
-        setError(data?.error || 'Pendaftaran gagal. Periksa kembali data Anda.');
+        setError(data?.error || data?.detail || 'Pendaftaran gagal. Periksa kembali data Anda.');
       }
     } catch {
       setError(

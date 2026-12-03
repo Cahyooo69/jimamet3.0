@@ -176,7 +176,7 @@ export function buildAnalysisResultFromDetection(top: DetectionBox): AnalysisRes
   const sugar = round1(Number(nut.sugar) || 0);
   const servingGrams = clampGrams(Number(nut.serving_size) || 100, 100);
   const servingUnit = nut.serving_unit || "g";
-  const isUnavailable = nut.source === "unavailable";
+  const isUnavailable = nut.source === "unavailable" || nut.source === "unmatched";
 
   const baseNutrition: BaseNutrition = {
     calories: Number(nut.calories) || 0,

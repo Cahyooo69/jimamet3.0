@@ -17,7 +17,7 @@ export function PhotoPreviewSection({ selectedImage, fileName, uploadCanvasRef, 
     <div className="bg-surface-lowest border border-surface-high rounded-lg overflow-hidden">
       <div className="relative max-h-95 overflow-hidden bg-inverse-surface">
         <Image src={selectedImage} alt="Food preview" width={800} height={320} unoptimized className="w-full h-80 object-cover block" />
-        <canvas ref={uploadCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+        <canvas ref={uploadCanvasRef} className="absolute inset-0 w-full h-full object-cover pointer-events-none" />
         {isAnalyzing && (
           <div className="absolute inset-0 bg-inverse-surface/60 flex flex-col items-center justify-center gap-3">
             <div className="w-4/5 h-0.5 bg-linear-to-r from-transparent via-primary-fixed-dim to-transparent absolute animate-[scanMove_2s_ease-in-out_infinite]" />

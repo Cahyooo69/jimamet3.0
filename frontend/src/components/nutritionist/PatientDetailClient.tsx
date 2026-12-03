@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
+  apiListChat,
   apiSendChat,
   apiEditChat,
   apiMarkChatStatus,
@@ -56,7 +57,8 @@ function formatDateShort(iso: string) {
       day: "numeric",
       month: "short",
       hour: "2-digit",
-      minute: "2-digit"
+      minute: "2-digit",
+      timeZone: "Asia/Jakarta"
     });
   } catch {
     return iso;
@@ -115,11 +117,20 @@ export function PatientDetailClient({
   const [infoPanelOpen, setInfoPanelOpen] = useState(true);
   const [infoPanelWidth, setInfoPanelWidth] = useState(350);
   const [isResizingInfo, setIsResizingInfo] = useState(false);
+  const [evictedMessage, setEvictedMessage] = useState("");
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const wsPingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsReconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsRetryAttemptRef = useRef(0);
+  const wsHasConnectedOnceRef = useRef(false);
   const wsGenRef = useRef(0);
+  const statusRef = useRef(consultationStatus);
+  statusRef.current = consultationStatus;
+  const initialUnreadRef = useRef(
+    initialChat.some((m) => m.sender === "user" && m.status !== "read")
+  );
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const draggingInfoRef = useRef(false);
 
@@ -159,9 +170,13 @@ export function PatientDetailClient({
     [consultationId]
   );
 
-  // WebSocket Live Updates
+  // WebSocket Live Updates with bounded reconnect and backfill
   const connectWebSocket = useCallback(async () => {
     const myGen = ++wsGenRef.current;
+    if (wsReconnectRef.current) {
+      clearTimeout(wsReconnectRef.current);
+      wsReconnectRef.current = null;
+    }
     if (wsPingRef.current) {
       clearInterval(wsPingRef.current);
       wsPingRef.current = null;
@@ -175,14 +190,30 @@ export function PatientDetailClient({
       wsRef.current = null;
     }
 
+    const scheduleReconnect = () => {
+      if (myGen !== wsGenRef.current) return;
+      const attempt = wsRetryAttemptRef.current;
+      const delayMs = Math.min(15_000, 2_000 * Math.pow(2, attempt));
+      wsRetryAttemptRef.current = Math.min(attempt + 1, 4);
+      wsReconnectRef.current = setTimeout(() => {
+        if (myGen === wsGenRef.current) {
+          void connectWebSocket();
+        }
+      }, delayMs);
+    };
+
     let wsToken = "";
     try {
       const fetchedToken = await apiGetWsToken();
       if (myGen !== wsGenRef.current) return;
-      if (!fetchedToken) return;
+      if (!fetchedToken) {
+        scheduleReconnect();
+        return;
+      }
       wsToken = fetchedToken;
     } catch (err) {
       console.error("WS token error", err);
+      scheduleReconnect();
       return;
     }
 
@@ -193,6 +224,7 @@ export function PatientDetailClient({
       ws = new WebSocket(getWsConsultationUrl(consultationId, wsToken));
     } catch (err) {
       console.error("WS init error", err);
+      scheduleReconnect();
       return;
     }
 
@@ -201,6 +233,18 @@ export function PatientDetailClient({
         ws.close();
         return;
       }
+      wsRetryAttemptRef.current = 0;
+      if (wsHasConnectedOnceRef.current) {
+        // Backfill messages missed while disconnected
+        apiListChat(consultationId)
+          .then(({ ok, data }) => {
+            if (ok && Array.isArray(data) && myGen === wsGenRef.current) {
+              setChatMsgs(data as ChatMsg[]);
+            }
+          })
+          .catch(() => {});
+      }
+      wsHasConnectedOnceRef.current = true;
       if (wsPingRef.current) clearInterval(wsPingRef.current);
       wsPingRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -217,6 +261,7 @@ export function PatientDetailClient({
         if (data.type === "chat_message") {
           const isVisible =
             typeof document === "undefined" || document.visibilityState === "visible";
+          const isOwnedActive = statusRef.current === "active";
 
           setChatMsgs((prev) => {
             const matchIdx = prev.findIndex(
@@ -230,7 +275,7 @@ export function PatientDetailClient({
             const incomingStatus: MessageStatus =
               data.sender === "nutritionist"
                 ? data.status || "sent"
-                : isVisible
+                : isOwnedActive && isVisible
                   ? "read"
                   : "delivered";
 
@@ -259,7 +304,7 @@ export function PatientDetailClient({
             ];
           });
 
-          if (data.sender === "user") {
+          if (data.sender === "user" && isOwnedActive) {
             const msgIds = data.id ? [data.id] : undefined;
             notifyReceipt(isVisible ? "read" : "delivered", msgIds);
           }
@@ -306,12 +351,25 @@ export function PatientDetailClient({
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (wsRef.current !== ws) return;
       if (wsPingRef.current) {
         clearInterval(wsPingRef.current);
         wsPingRef.current = null;
       }
+      if (ev.code === 4401) {
+        router.replace("/login?role=ahli_gizi");
+        return;
+      }
+      if (ev.code === 4403) {
+        setEvictedMessage("Konsultasi ini baru saja diambil alih oleh Ahli Gizi lain.");
+        return;
+      }
+      if (ev.code === 4404) {
+        setEvictedMessage("Konsultasi ini telah dihapus.");
+        return;
+      }
+      scheduleReconnect();
     };
 
     ws.onerror = () => {
@@ -319,12 +377,12 @@ export function PatientDetailClient({
     };
 
     wsRef.current = ws;
-  }, [consultationId, notifyReceipt]);
+  }, [consultationId, notifyReceipt, router]);
 
   useEffect(() => {
     void connectWebSocket();
-    const hasUnread = initialChat.some((m) => m.sender === "user" && m.status !== "read");
-    if (hasUnread) {
+    // Only mark patient messages as read once consultation is claimed/active
+    if (statusRef.current === "active" && initialUnreadRef.current) {
       apiMarkChatStatus(consultationId, "read")
         .then(({ ok }) => {
           if (ok) {
@@ -337,6 +395,10 @@ export function PatientDetailClient({
     }
     return () => {
       wsGenRef.current += 1;
+      if (wsReconnectRef.current) {
+        clearTimeout(wsReconnectRef.current);
+        wsReconnectRef.current = null;
+      }
       if (wsPingRef.current) {
         clearInterval(wsPingRef.current);
         wsPingRef.current = null;
@@ -350,11 +412,11 @@ export function PatientDetailClient({
         wsRef.current = null;
       }
     };
-  }, [connectWebSocket, consultationId, initialChat]);
+  }, [connectWebSocket, consultationId]);
 
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && statusRef.current === "active") {
         const hasUnread = chatMsgs.some(
           (m) => m.sender === "user" && m.status !== "read"
         );
@@ -484,79 +546,106 @@ export function PatientDetailClient({
   const handleSaveCatatan = useCallback(async () => {
     setSavingCatatan(true);
     setCatatanSavedMsg("");
-    const { ok, data } = await apiUpdateConsultation(consultationId, {
-      nutritionist_notes: catatan
-    });
-    setSavingCatatan(false);
-    if (ok) {
-      setCatatanSavedMsg("Catatan klinis tersimpan & disinkronkan ke pasien.");
-      setTimeout(() => setCatatanSavedMsg(""), 3500);
-    } else {
-      alert(data?.error || "Gagal menyimpan catatan.");
+    try {
+      const { ok, data } = await apiUpdateConsultation(consultationId, {
+        nutritionist_notes: catatan
+      });
+      if (ok) {
+        if (data?.status) setConsultationStatus(data.status);
+        if (data?.handled_by) setHandledBy(data.handled_by);
+        setCatatanSavedMsg("Catatan klinis tersimpan & disinkronkan ke pasien.");
+        setTimeout(() => setCatatanSavedMsg(""), 3500);
+        window.dispatchEvent(new Event("ag-badges-refresh"));
+      } else {
+        alert(data?.error || data?.detail || "Gagal menyimpan catatan.");
+      }
+    } catch {
+      alert("Terjadi kesalahan jaringan saat menyimpan catatan.");
+    } finally {
+      setSavingCatatan(false);
     }
   }, [consultationId, catatan]);
 
   const handleTangani = useCallback(async () => {
-    const { ok: meOk, data: me } = await apiGetMe();
-    const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
+    try {
+      const { ok: meOk, data: me } = await apiGetMe();
+      const nutritionistName = meOk && me ? me.full_name || me.username : "Ahli Gizi";
 
-    const { ok, data } = await apiUpdateConsultation(consultationId, {
-      status: "active",
-      handled_by: nutritionistName
-    });
-    if (ok) {
-      setConsultationStatus("active");
-      setHandledBy(data?.handled_by || nutritionistName);
-      if (data?.welcome_message?.id) {
-        const wm = data.welcome_message;
+      const { ok, data } = await apiUpdateConsultation(consultationId, {
+        status: "active",
+        handled_by: nutritionistName
+      });
+      if (ok) {
+        setConsultationStatus("active");
+        setHandledBy(data?.handled_by || nutritionistName);
+        if (data?.welcome_message?.id) {
+          const wm = data.welcome_message;
+          setChatMsgs((prev) =>
+            prev.some((m) => m.id === wm.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: wm.id,
+                    sender: wm.sender || "nutritionist",
+                    message: wm.message,
+                    sent_at: wm.sent_at || new Date().toISOString(),
+                    status: wm.status || "sent",
+                  },
+                ]
+          );
+        }
+        // Mark any unread patient messages as read upon claiming the consultation
+        notifyReceipt("read");
         setChatMsgs((prev) =>
-          prev.some((m) => m.id === wm.id)
-            ? prev
-            : [
-                ...prev,
-                {
-                  id: wm.id,
-                  sender: wm.sender || "nutritionist",
-                  message: wm.message,
-                  sent_at: wm.sent_at || new Date().toISOString(),
-                  status: wm.status || "sent",
-                },
-              ]
+          prev.map((m) => (m.sender === "user" ? { ...m, status: "read" } : m))
         );
+        window.dispatchEvent(new Event("ag-badges-refresh"));
+      } else {
+        alert(data?.error || data?.detail || "Gagal mengambil alih konsultasi.");
       }
-      window.dispatchEvent(new Event("ag-badges-refresh"));
-    } else {
-      alert(data?.error || "Gagal mengambil alih konsultasi.");
+    } catch {
+      alert("Terjadi kesalahan jaringan saat mengambil alih konsultasi.");
     }
-  }, [consultationId]);
+  }, [consultationId, notifyReceipt]);
 
   const handleComplete = useCallback(async () => {
     if (!confirm("Tandai konsultasi ini sebagai SELESAI?")) return;
-    const { ok, data } = await apiUpdateConsultation(consultationId, {
-      status: "completed",
-      nutritionist_notes: catatan
-    });
-    if (ok) {
-      setConsultationStatus("completed");
-      window.dispatchEvent(new Event("ag-badges-refresh"));
-      router.push("/ahli-gizi/pasien");
-    } else {
-      alert(data?.error || "Gagal menyelesaikan konsultasi.");
+    try {
+      const { ok, data } = await apiUpdateConsultation(consultationId, {
+        status: "completed",
+        nutritionist_notes: catatan
+      });
+      if (ok) {
+        setConsultationStatus("completed");
+        window.dispatchEvent(new Event("ag-badges-refresh"));
+        router.push("/ahli-gizi/pasien");
+        router.refresh();
+      } else {
+        alert(data?.error || data?.detail || "Gagal menyelesaikan konsultasi.");
+      }
+    } catch {
+      alert("Terjadi kesalahan jaringan saat menyelesaikan konsultasi.");
     }
   }, [consultationId, catatan, router]);
 
   const handleCancel = useCallback(async () => {
     if (!confirm("Batalkan sesi konsultasi ini?")) return;
-    const { ok, data } = await apiUpdateConsultation(consultationId, {
-      status: "cancelled",
-      nutritionist_notes: catatan
-    });
-    if (ok) {
-      setConsultationStatus("cancelled");
-      window.dispatchEvent(new Event("ag-badges-refresh"));
-      router.push("/ahli-gizi/pasien");
-    } else {
-      alert(data?.error || "Gagal membatalkan konsultasi.");
+    try {
+      const { ok, data } = await apiUpdateConsultation(consultationId, {
+        status: "cancelled",
+        nutritionist_notes: catatan
+      });
+      if (ok) {
+        setConsultationStatus("cancelled");
+        window.dispatchEvent(new Event("ag-badges-refresh"));
+        router.push("/ahli-gizi/pasien");
+        router.refresh();
+      } else {
+        alert(data?.error || data?.detail || "Gagal membatalkan konsultasi.");
+      }
+    } catch {
+      alert("Terjadi kesalahan jaringan saat membatalkan konsultasi.");
     }
   }, [consultationId, catatan, router]);
 
@@ -567,6 +656,24 @@ export function PatientDetailClient({
     }
     return null;
   }, [profile?.weight, profile?.height]);
+
+  if (evictedMessage) {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border border-surface-high bg-surface-lowest p-8 text-center">
+        <h2 className="font-headline text-lg font-bold text-on-surface">Sesi Tidak Lagi Tersedia</h2>
+        <p className="mt-2 text-sm text-on-surface-variant">{evictedMessage}</p>
+        <button
+          onClick={() => {
+            router.push("/ahli-gizi/pasien");
+            router.refresh();
+          }}
+          className="mt-5 cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-container"
+        >
+          Kembali ke Antrean Konsultasi
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div

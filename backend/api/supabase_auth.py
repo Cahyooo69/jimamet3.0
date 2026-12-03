@@ -153,6 +153,8 @@ class AhliGiziUser(AnonymousUser):
         self.email = user_data.get("email")
         self.full_name = user_data.get("full_name", "")
         self.specialization = user_data.get("specialization", "")
+        self.license_number = user_data.get("license_number", "")
+        self.raw_data = dict(user_data)
 
     @property
     def pk(self):

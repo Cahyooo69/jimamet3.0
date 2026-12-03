@@ -44,7 +44,9 @@ export function PatientProfileSidebar({
         </div>
         <div className="rounded-lg bg-surface-low p-2.5">
           <span className="block font-mono text-[10px] text-outline uppercase">Gender</span>
-          <span className="font-bold text-on-surface">{profile.gender === "female" ? "Perempuan" : "Laki-laki"}</span>
+          <span className="font-bold text-on-surface">
+            {profile.gender === "female" ? "Perempuan" : profile.gender === "male" ? "Laki-laki" : "—"}
+          </span>
         </div>
         <div className="rounded-lg bg-surface-low p-2.5">
           <span className="block font-mono text-[10px] text-outline uppercase">Berat Badan</span>

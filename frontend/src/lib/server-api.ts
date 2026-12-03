@@ -96,6 +96,10 @@ export async function getServerDashboardSummary() {
   return serverApiFetch<{
     total_calories: number;
     target_calories: number;
+    target_protein?: number;
+    target_carbs?: number;
+    target_fat?: number;
+    target_fiber?: number;
     total_protein: number;
     total_carbs: number;
     total_fat: number;
@@ -218,10 +222,12 @@ export async function getServerCoachSessions() {
 
 export async function getServerCoachSession(sessionId: string) {
   return serverApiFetch<{
-    id: string;
-    title: string;
-    created_at: string;
-    updated_at: string;
+    session?: {
+      id: string;
+      title: string;
+      created_at: string;
+      updated_at: string;
+    };
     messages: Array<{
       id: string;
       session_id: string;

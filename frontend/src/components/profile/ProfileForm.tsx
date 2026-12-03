@@ -68,25 +68,30 @@ export function ProfileForm({ initialProfile, todayCalories }: ProfileFormProps)
 
   const handleSave = useCallback(async () => {
     dispatch({ type: "START_SAVING" });
-    const { ok, data } = await apiUpdateProfile({
-      full_name: profile.fullName,
-      age: profile.age ? parseInt(profile.age) : null,
-      weight: profile.weight ? parseFloat(profile.weight) : null,
-      height: profile.height ? parseFloat(profile.height) : null,
-      gender: profile.gender,
-      activity_level: profile.activityLevel,
-      goal: profile.goal
-    });
+    try {
+      const { ok, data } = await apiUpdateProfile({
+        full_name: profile.fullName,
+        age: profile.age ? parseInt(profile.age) : null,
+        weight: profile.weight ? parseFloat(profile.weight) : null,
+        height: profile.height ? parseFloat(profile.height) : null,
+        gender: profile.gender,
+        activity_level: profile.activityLevel === "very_active" ? "veryActive" : profile.activityLevel,
+        goal: profile.goal
+      });
 
-    if (ok) {
-      dispatch({ type: "SAVE_SUCCESS" });
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      timeoutRef.current = setTimeout(() => {
-        dispatch({ type: "RESET_SAVED" });
-      }, 3000);
-    } else {
+      if (ok) {
+        dispatch({ type: "SAVE_SUCCESS" });
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        timeoutRef.current = setTimeout(() => {
+          dispatch({ type: "RESET_SAVED" });
+        }, 3000);
+      } else {
+        dispatch({ type: "SAVE_ERROR" });
+        alert(data?.error || data?.detail || "Gagal menyimpan profil. Periksa koneksi atau backend.");
+      }
+    } catch {
       dispatch({ type: "SAVE_ERROR" });
-      alert(data?.error || "Gagal menyimpan profil. Periksa koneksi atau backend.");
+      alert("Gagal menghubungi server. Silakan coba lagi.");
     }
   }, [profile]);
 

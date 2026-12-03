@@ -41,7 +41,8 @@ function formatDateTimeWib(iso?: string): string {
       month: "short",
       year: "numeric",
       hour: "2-digit",
-      minute: "2-digit"
+      minute: "2-digit",
+      timeZone: "Asia/Jakarta"
     });
   } catch {
     return iso;
@@ -146,7 +147,7 @@ export default function AhliGiziFoodCatalogPage() {
       requestNotes: item.request_notes,
       food_name: item.food_name,
       serving_grams: String(item.serving_grams || 100),
-      calories_100g: item.calories_100g > 0 ? String(item.calories_100g) : "",
+      calories_100g: item.calories_100g !== null && item.calories_100g !== undefined ? String(item.calories_100g) : "",
       protein_100g: String(item.protein_100g || 0),
       carbs_100g: String(item.carbs_100g || 0),
       fat_100g: String(item.fat_100g || 0),

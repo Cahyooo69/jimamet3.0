@@ -70,7 +70,7 @@ export function DashboardMealLog({ meals }: DashboardMealLogProps) {
                 </span>
               </div>
               <span className="font-mono text-[13px] font-semibold text-primary shrink-0 tabular-nums">
-                {meal.calories || meal.kalori} kkal
+                {meal.calories ?? meal.kalori ?? 0} kkal
               </span>
             </div>
           ))

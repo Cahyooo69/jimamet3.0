@@ -53,6 +53,7 @@ interface RawDetection {
     fiber?: number;
     sugar?: number;
     serving_size?: number;
+    serving_unit?: string;
     source?: string;
   };
 }
@@ -93,8 +94,11 @@ function normalizeDetection(raw: RawDetection): DetectionItem {
       : formatFoodLabel(raw.food_name || raw.raw_label || 'Makanan Terdeteksi');
 
   const rawGrams = Number(nutrition.serving_size ?? 100);
+  const rawUnit = String(nutrition.serving_unit || 'g').trim().toLowerCase();
+  const isGramUnit = rawUnit === 'g' || rawUnit === 'gr' || rawUnit === 'gram' || rawUnit === 'grams';
+  // Non-gram units (e.g., "1 pcs", "2 slice") must not clamp to 10g or 100g selection would 10x calories
   const basePortionGrams =
-    Number.isFinite(rawGrams) && rawGrams > 0
+    isGramUnit && Number.isFinite(rawGrams) && rawGrams > 0
       ? Math.min(MAX_PORTION_GRAMS, Math.max(MIN_PORTION_GRAMS, Math.round(rawGrams)))
       : 100;
 
@@ -344,7 +348,9 @@ export default function ScanScreen() {
     let cancelled = false;
     let ws: WebSocket | null = null;
     let wsFailed = false;
+    let wsRetryAt = 0;
     let pendingResolve: ((res: any) => void) | null = null;
+    let pendingTs: number | null = null;
     let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
     const settlePending = (val: any) => {
@@ -352,6 +358,7 @@ export default function ScanScreen() {
         clearTimeout(pendingTimer);
         pendingTimer = null;
       }
+      pendingTs = null;
       if (pendingResolve) {
         const resolve = pendingResolve;
         pendingResolve = null;
@@ -364,32 +371,53 @@ export default function ScanScreen() {
         setTimeout(resolve, ms);
       });
 
+    const markWsFailed = () => {
+      wsFailed = true;
+      wsRetryAt = Date.now() + 8000;
+      settlePending(null);
+    };
+
     const connectWs = async () => {
       try {
+        if (ws) {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onerror = null;
+          ws.onclose = null;
+          try {
+            ws.close();
+          } catch {}
+          ws = null;
+        }
+        wsFailed = false;
         const wsUrl = await getWsDetectUrl();
         if (cancelled || !wsUrl) {
-          wsFailed = true;
+          markWsFailed();
           return;
         }
         const socket = new WebSocket(wsUrl);
         ws = socket;
         socket.onmessage = (event) => {
+          if (ws !== socket) return;
           try {
-            settlePending(JSON.parse(event.data));
+            const parsed = JSON.parse(event.data);
+            // Ignore late/out-of-order frame responses whose timestamp doesn't match the in-flight frame
+            if (pendingTs !== null && parsed?.ts != null && Number(parsed.ts) !== pendingTs) {
+              return;
+            }
+            settlePending(parsed);
           } catch {
             settlePending(null);
           }
         };
         socket.onerror = () => {
-          wsFailed = true;
-          settlePending(null);
+          if (ws === socket) markWsFailed();
         };
         socket.onclose = () => {
-          wsFailed = true;
-          settlePending(null);
+          if (ws === socket) markWsFailed();
         };
       } catch {
-        wsFailed = true;
+        markWsFailed();
       }
     };
 
@@ -400,6 +428,7 @@ export default function ScanScreen() {
           return;
         }
         pendingResolve = resolve;
+        pendingTs = sendTs;
         pendingTimer = setTimeout(() => settlePending(null), 4500);
         try {
           ws.send(
@@ -412,20 +441,26 @@ export default function ScanScreen() {
             })
           );
         } catch {
-          wsFailed = true;
-          settlePending(null);
+          markWsFailed();
         }
       });
 
     const runLoop = async () => {
       await connectWs();
-      // Give WS handshake a brief moment before first frame
-      await sleep(200);
+      // Give WS handshake up to 500ms on mobile 4G before first frame falls back to HTTP
+      for (let i = 0; i < 10 && !cancelled && !wsFailed; i += 1) {
+        if (ws && ws.readyState === WebSocket.OPEN) break;
+        await sleep(50);
+      }
 
       while (!cancelled) {
         if (capturingRef.current || pickingRef.current || !cameraRef.current) {
           await sleep(250);
           continue;
+        }
+
+        if (wsFailed && Date.now() >= wsRetryAt) {
+          await connectWs();
         }
 
         try {
@@ -561,7 +596,7 @@ export default function ScanScreen() {
       } else {
         showDialog({
           title: 'Gagal Mendeteksi',
-          message: data?.message || data?.error || 'Tidak ada makanan terdeteksi pada gambar ini.',
+          message: data?.message || data?.error || data?.detail || 'Tidak ada makanan terdeteksi pada gambar ini.',
           tone: 'warning',
           buttons: [
             { text: 'OK', style: 'cancel' },
@@ -618,7 +653,7 @@ export default function ScanScreen() {
   const lockInLiveDetection = (frame = lastLiveFrameRef.current) => {
     if (!frame || frame.detections.length === 0) return false;
     const normalized = frame.detections.map(normalizeDetection);
-    if (normalized[0].nutritionUnavailable) return false;
+    if (normalized.some((item) => item.nutritionUnavailable)) return false;
 
     requestIdRef.current += 1;
     setTorchOn(false);
@@ -758,7 +793,7 @@ export default function ScanScreen() {
       } else {
         showDialog({
           title: 'Error',
-          message: data?.error || 'Gagal menyimpan makanan ke jurnal.',
+          message: data?.error || data?.detail || 'Gagal menyimpan makanan ke jurnal.',
           tone: 'danger',
         });
       }

@@ -351,6 +351,9 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const wsPingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsReconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsRetryAttemptRef = useRef(0);
+  const wsHasConnectedRef = useRef(false);
   const wsGenRef = useRef(0);
   const loadRequestIdRef = useRef(0);
 
@@ -381,6 +384,10 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   useEffect(() => {
     return () => {
       wsGenRef.current += 1;
+      if (wsReconnectRef.current) {
+        clearTimeout(wsReconnectRef.current);
+        wsReconnectRef.current = null;
+      }
       if (wsPingRef.current) {
         clearInterval(wsPingRef.current);
         wsPingRef.current = null;
@@ -440,6 +447,12 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   // Stable callbacks using useCallback
   const closeWs = useCallback(() => {
     wsGenRef.current += 1;
+    wsRetryAttemptRef.current = 0;
+    wsHasConnectedRef.current = false;
+    if (wsReconnectRef.current) {
+      clearTimeout(wsReconnectRef.current);
+      wsReconnectRef.current = null;
+    }
     if (wsPingRef.current) {
       clearInterval(wsPingRef.current);
       wsPingRef.current = null;
@@ -552,7 +565,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         message: trimmed,
         needs_consultation: false,
         sent_at: new Date().toISOString(),
-        status: "read",
+        status: "pending",
       };
 
       dispatch({ type: "ADD_MESSAGE", message: userMsg });
@@ -594,7 +607,10 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
               id: generateTempId("temp-err"),
               session_id: targetSessionId,
               sender: "ai",
-              message: "Maaf, sistem AI sedang mengalami kendala. Silakan coba beberapa saat lagi.",
+              message:
+                res.data?.error ||
+                res.data?.detail ||
+                "Maaf, sistem AI sedang mengalami kendala. Silakan coba beberapa saat lagi.",
               needs_consultation: false,
               sent_at: new Date().toISOString(),
             },
@@ -643,9 +659,41 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
   );
 
   const connectWebSocket = useCallback(
-    async (consultationId: string): Promise<boolean> => {
-      closeWs();
+    async (consultationId: string, isReconnect = false): Promise<boolean> => {
+      if (!isReconnect) {
+        closeWs();
+      } else {
+        if (wsReconnectRef.current) {
+          clearTimeout(wsReconnectRef.current);
+          wsReconnectRef.current = null;
+        }
+        if (wsPingRef.current) {
+          clearInterval(wsPingRef.current);
+          wsPingRef.current = null;
+        }
+        if (wsRef.current) {
+          const oldWs = wsRef.current;
+          wsRef.current = null;
+          oldWs.onopen = null;
+          oldWs.onmessage = null;
+          oldWs.onclose = null;
+          oldWs.onerror = null;
+          oldWs.close();
+        }
+      }
       const myGen = ++wsGenRef.current;
+
+      const scheduleReconnect = () => {
+        if (myGen !== wsGenRef.current) return;
+        const attempt = wsRetryAttemptRef.current;
+        const delayMs = Math.min(15_000, 2_000 * Math.pow(2, attempt));
+        wsRetryAttemptRef.current = Math.min(attempt + 1, 4);
+        wsReconnectRef.current = setTimeout(() => {
+          if (myGen === wsGenRef.current) {
+            void connectWebSocket(consultationId, true);
+          }
+        }, delayMs);
+      };
 
       let wsToken = "";
       try {
@@ -653,6 +701,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         if (myGen !== wsGenRef.current) return false;
         if (!fetchedToken) {
           dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          scheduleReconnect();
           return false;
         }
         wsToken = fetchedToken;
@@ -660,6 +709,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         console.error("WS token error:", err);
         if (myGen === wsGenRef.current) {
           dispatch({ type: "SET_WS_CONNECTED", connected: false });
+          scheduleReconnect();
         }
         return false;
       }
@@ -688,6 +738,7 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
         } catch (err) {
           console.error("WS init error:", err);
           settle(false);
+          scheduleReconnect();
           return;
         }
 
@@ -699,7 +750,18 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
             settle(false);
             return;
           }
+          wsRetryAttemptRef.current = 0;
           dispatch({ type: "SET_WS_CONNECTED", connected: true });
+          if (wsHasConnectedRef.current) {
+            apiListChat(consultationId)
+              .then(({ ok, data }) => {
+                if (ok && Array.isArray(data) && myGen === wsGenRef.current) {
+                  dispatch({ type: "SET_CONSULTATION_CHATS", chats: data });
+                }
+              })
+              .catch(() => {});
+          }
+          wsHasConnectedRef.current = true;
           if (wsPingRef.current) clearInterval(wsPingRef.current);
           wsPingRef.current = setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) {
@@ -798,9 +860,20 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
             wsPingRef.current = null;
           }
           dispatch({ type: "SET_WS_CONNECTED", connected: false });
-          if (ev.code === 4404) {
-            void loadConsultations();
+          if (ev.code === 4401) {
+            if (typeof window !== "undefined") {
+              window.location.replace("/login?role=user");
+            }
+            settle(false);
+            return;
           }
+          if (ev.code === 4404) {
+            dispatch({ type: "SELECT_DRAFT_SESSION" });
+            void loadConsultations();
+            settle(false);
+            return;
+          }
+          scheduleReconnect();
           settle(false);
         };
 
@@ -1020,7 +1093,8 @@ export function useCoachChat(options: UseCoachChatOptions = {}) {
           await loadConsultations();
           await selectConsultation(data.id);
         } else {
-          throw new Error("Failed to create consultation");
+          dispatch({ type: "SET_KONSULTASI_STATUS", msgId, status: "error" });
+          alert(data?.error || data?.detail || "Gagal mengirim permintaan konsultasi.");
         }
       } catch {
         dispatch({ type: "SET_KONSULTASI_STATUS", msgId, status: "error" });

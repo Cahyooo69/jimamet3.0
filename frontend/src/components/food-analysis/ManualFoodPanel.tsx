@@ -278,7 +278,7 @@ export function ManualFoodPanel({ selectedFoodId, onSelectFood }: ManualFoodPane
           <h4 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-outline">
             Status Pengajuan Makanan Saya
           </h4>
-          {requests.slice(0, 6).map((r) => (
+          {requests.map((r) => (
             <div
               key={r.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-surface-high bg-surface-lowest px-3 py-2.5"

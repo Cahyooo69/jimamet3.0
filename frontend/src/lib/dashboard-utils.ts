@@ -29,8 +29,16 @@ export interface MacroProgress {
   fatPct: number;
 }
 
+const WIB_TIMEZONE = "Asia/Jakarta";
+
 export function getGreeting(now: Date = new Date()): string {
-  const h = now.getHours();
+  const h = Number(
+    new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      hour12: false,
+      timeZone: WIB_TIMEZONE,
+    }).format(now)
+  );
   if (h >= 5 && h < 11) return "Selamat Pagi";
   if (h >= 11 && h < 15) return "Selamat Siang";
   if (h >= 15 && h < 18) return "Selamat Sore";
@@ -43,6 +51,7 @@ export function formatTime(iso?: string): string {
     return new Date(iso).toLocaleTimeString("id-ID", {
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: WIB_TIMEZONE,
     });
   } catch {
     return "-";
@@ -55,28 +64,36 @@ export function formatDateHeader(now: Date = new Date()): string {
     day: "numeric",
     month: "long",
     year: "numeric",
+    timeZone: WIB_TIMEZONE,
   });
 }
 
 export function calculateMacroProgress(summary: {
   total_calories?: number;
   target_calories?: number;
+  target_protein?: number;
+  target_carbs?: number;
+  target_fat?: number;
   total_protein?: number;
   total_carbs?: number;
   total_fat?: number;
 }): MacroProgress {
   const calorieTarget = summary.target_calories || DEFAULT_CALORIE_TARGET;
+  const proteinTarget = summary.target_protein || DEFAULT_PROTEIN_TARGET;
+  const carbTarget = summary.target_carbs || DEFAULT_CARB_TARGET;
+  const fatTarget = summary.target_fat || DEFAULT_FAT_TARGET;
+
   const calories = summary.total_calories || 0;
   const caloriePct = Math.min((calories / calorieTarget) * 100, 100);
 
   const protein = Number(summary.total_protein) || 0;
-  const proteinPct = Math.min((protein / DEFAULT_PROTEIN_TARGET) * 100, 100);
+  const proteinPct = Math.min((protein / proteinTarget) * 100, 100);
 
   const carbs = Number(summary.total_carbs) || 0;
-  const carbPct = Math.min((carbs / DEFAULT_CARB_TARGET) * 100, 100);
+  const carbPct = Math.min((carbs / carbTarget) * 100, 100);
 
   const fat = Number(summary.total_fat) || 0;
-  const fatPct = Math.min((fat / DEFAULT_FAT_TARGET) * 100, 100);
+  const fatPct = Math.min((fat / fatTarget) * 100, 100);
 
   return {
     calories,
@@ -97,14 +114,10 @@ export function buildWeeklyCalorieData(
   targetCalories: number = DEFAULT_CALORIE_TARGET
 ) {
   return Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-
-    const offset = d.getTimezoneOffset();
-    const localDate = new Date(d.getTime() - offset * 60 * 1000);
-    const isoDate = localDate.toISOString().split("T")[0];
-
-    const dayName = d.toLocaleDateString("id-ID", { weekday: "short" });
+    const d = new Date(Date.now() - (6 - i) * 86_400_000);
+    // Align with backend WIB (Asia/Jakarta) ISO date keys regardless of server UTC timezone
+    const isoDate = new Intl.DateTimeFormat("en-CA", { timeZone: WIB_TIMEZONE }).format(d);
+    const dayName = d.toLocaleDateString("id-ID", { weekday: "short", timeZone: WIB_TIMEZONE });
     const apiDay = weeklyData.find((w) => w.date === isoDate);
     const val = apiDay ? apiDay.calories : 0;
 

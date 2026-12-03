@@ -187,8 +187,9 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
   const isChat = cleanEndpoint.includes('/chat');
   const isDetectFrame = cleanEndpoint.includes('detect-frame');
   const isDetect = cleanEndpoint.includes('detect') && !isDetectFrame;
-  // AI chat & full detection call 9Router (with cold YOLO load on mobile 4G); live frames stay snappy (8s)
-  const timeoutMs = isChat ? 45000 : isDetect ? 50000 : isDetectFrame ? 8000 : 12000;
+  const isFoodCreate = cleanEndpoint.includes('/food/create');
+  // AI chat & full detection call 9Router; food/create uploads base64 images to storage
+  const timeoutMs = isChat ? 45000 : isDetect ? 50000 : isFoodCreate ? 25000 : isDetectFrame ? 8000 : 12000;
 
   // Production builds never fall back to cleartext HTTP LAN probing (prevents token leaks on public Wi-Fi)
   if (!IS_DEV_MODE) {
@@ -314,7 +315,11 @@ export async function apiLogin(data: { username: string; password: string }) {
 }
 
 export async function apiLogout() {
-  await apiFetch('/auth/logout/', { method: 'POST' });
+  try {
+    await apiFetch('/auth/logout/', { method: 'POST' });
+  } catch {
+    // Always clear local session even if device is offline or API times out
+  }
   await removeAuthToken();
   clearMobileCache();
   return { ok: true };
@@ -611,6 +616,23 @@ export async function apiSendChat(consultationId: string, message: string) {
   return { ok: res.ok, data: json };
 }
 
+export async function apiMarkChatStatus(
+  consultationId: string,
+  status: 'delivered' | 'read',
+  messageIds?: string[]
+) {
+  const body: { status: 'delivered' | 'read'; message_ids?: string[] } = { status };
+  if (messageIds && messageIds.length > 0) {
+    body.message_ids = messageIds;
+  }
+  const res = await apiFetch(`/consultations/${encodeURIComponent(consultationId)}/chat/status/`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  const json = await safeJson(res);
+  return { ok: res.ok, data: json };
+}
+
 async function apiGetWsToken(): Promise<string | null> {
   try {
     const res = await apiFetch('/auth/ws-token/');
@@ -622,15 +644,13 @@ async function apiGetWsToken(): Promise<string | null> {
   }
 }
 
-export async function getWsConsultationUrl(consultationId: string): Promise<string> {
+export async function getWsConsultationUrl(consultationId: string): Promise<string | null> {
   const wsBase = getWsBaseUrl();
-  if (!wsBase) {
-    throw new Error('URL WebSocket aman (WSS) belum dikonfigurasi.');
-  }
-  // Prefer short-lived single-use ws_token so long-lived session tokens never enter WS URL logs
+  if (!wsBase) return null;
+  // Require a valid short-lived ws_token so transient failures never trigger terminal 4401 closes
   const wsToken = await apiGetWsToken();
-  const query = wsToken ? `?ws_token=${encodeURIComponent(wsToken)}` : '';
-  return `${wsBase}/ws/consultation/${encodeURIComponent(consultationId)}/${query}`;
+  if (!wsToken) return null;
+  return `${wsBase}/ws/consultation/${encodeURIComponent(consultationId)}/?ws_token=${encodeURIComponent(wsToken)}`;
 }
 
 export async function getWsDetectUrl(): Promise<string | null> {

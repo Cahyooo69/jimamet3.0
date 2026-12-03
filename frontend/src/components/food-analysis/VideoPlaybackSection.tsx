@@ -22,7 +22,7 @@ export function VideoPlaybackSection({ videoElementRef, videoCanvasRef, videoSrc
     <div className="bg-surface-lowest border border-surface-high rounded-lg overflow-hidden">
       <div className="relative aspect-4/3 bg-black overflow-hidden">
         <video ref={videoElementRef} src={videoSrc} playsInline className="w-full h-full object-cover block" onEnded={onTogglePlay} />
-        <canvas ref={videoCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+        <canvas ref={videoCanvasRef} className="absolute inset-0 w-full h-full object-cover pointer-events-none" />
 
         <div className="absolute top-3 left-3 right-3 flex justify-between items-center pointer-events-none">
           <span className={`px-2.5 py-1 rounded-sm font-mono text-[10px] font-semibold tracking-wider text-white ${isVideoPlaying ? "bg-primary" : "bg-black/60"}`}>{isVideoPlaying ? "PLAYING" : "PAUSED"}</span>

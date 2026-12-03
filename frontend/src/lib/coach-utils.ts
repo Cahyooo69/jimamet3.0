@@ -84,43 +84,45 @@ export function canEditMessage(sentAt: string, nowMs: number = Date.now()): bool
 
 export type ViewMode = "coach" | "consultation";
 
+const WIB_TIMEZONE = "Asia/Jakarta";
+
+function getWibDateKey(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: WIB_TIMEZONE }).format(date);
+}
+
 export function formatTime(iso: string): string {
   try {
     const d = new Date(iso);
-    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: WIB_TIMEZONE,
+    });
   } catch {
     return "";
   }
 }
 
-const INDONESIAN_WEEKDAYS = [
-  "Minggu",
-  "Senin",
-  "Selasa",
-  "Rabu",
-  "Kamis",
-  "Jumat",
-  "Sabtu",
-];
-
 export function formatChatDateLabel(iso: string, nowMs: number = Date.now()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
 
-  const now = new Date(nowMs);
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const msgDayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((todayStart - msgDayStart) / 86_400_000);
+  const todayKey = getWibDateKey(new Date(nowMs));
+  const msgKey = getWibDateKey(d);
+  const todayUtc = Date.parse(`${todayKey}T00:00:00Z`);
+  const msgUtc = Date.parse(`${msgKey}T00:00:00Z`);
+  const diffDays = Math.round((todayUtc - msgUtc) / 86_400_000);
 
   if (diffDays === 0) return "Hari Ini";
   if (diffDays === 1) return "Kemarin";
   if (diffDays >= 2 && diffDays <= 6) {
-    return INDONESIAN_WEEKDAYS[d.getDay()];
+    return d.toLocaleDateString("id-ID", { weekday: "long", timeZone: WIB_TIMEZONE });
   }
   return d.toLocaleDateString("id-ID", {
     day: "numeric",
     month: "long",
     year: "numeric",
+    timeZone: WIB_TIMEZONE,
   });
 }
 
@@ -140,9 +142,7 @@ export function groupMessagesByDate<T extends { sent_at: string }>(
   for (const msg of messages) {
     const d = new Date(msg.sent_at);
     const isValid = !Number.isNaN(d.getTime());
-    const key = isValid
-      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-      : "unknown";
+    const key = isValid ? getWibDateKey(d) : "unknown";
 
     let group = byKey.get(key);
     if (!group) {
@@ -164,7 +164,7 @@ export function formatRelativeTime(iso: string): string {
   try {
     const d = new Date(iso);
     const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
+    const diffMs = Math.max(0, now.getTime() - d.getTime());
     const diffMins = Math.round(diffMs / 60000);
     const diffHours = Math.round(diffMins / 60);
     const diffDays = Math.round(diffHours / 24);

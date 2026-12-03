@@ -145,7 +145,6 @@ export function AuthForm() {
     async (event: FormEvent) => {
       event.preventDefault();
       dispatch({ type: "SET_ERROR", error: "" });
-      dispatch({ type: "SET_LOADING", loading: true });
 
       if (registerData.password !== registerData.confirmPassword) {
         dispatch({ type: "SET_ERROR", error: "Password tidak cocok." });
@@ -162,6 +161,8 @@ export function AuthForm() {
         return;
       }
 
+      dispatch({ type: "SET_LOADING", loading: true });
+
       try {
         const { ok, data } = await apiRegister({
           full_name: registerData.full_name,
@@ -175,8 +176,8 @@ export function AuthForm() {
         });
 
         if (ok) {
-          dispatch({ type: "SET_SUCCESS", success: "Registrasi berhasil! Silakan login." });
-          dispatch({ type: "RESET_REGISTER_TO_LOGIN", username: registerData.username });
+          dispatch({ type: "SET_SUCCESS", success: "Registrasi berhasil! Mengarahkan ke dashboard..." });
+          router.push("/dashboard");
         } else {
           dispatch({
             type: "SET_ERROR",
@@ -189,7 +190,7 @@ export function AuthForm() {
         dispatch({ type: "SET_LOADING", loading: false });
       }
     },
-    [registerData]
+    [registerData, router]
   );
 
   const handleRegisterFieldChange = useCallback((field: keyof RegisterFormData, value: string) => {
@@ -216,21 +217,23 @@ export function AuthForm() {
             </p>
           </div>
 
-          {/* Tabs */}
-          <div className="grid grid-cols-2 bg-surface-container border border-surface-high rounded-md p-1 mb-6">
-            <button
-              type="button"
-              className={`py-2.5 px-4 border-none rounded-md font-headline text-[13px] font-semibold cursor-pointer transition-all ${activeTab === "login" ? "bg-surface-lowest text-primary shadow-xs" : "bg-transparent text-on-surface-variant hover:text-on-surface"}`}
-              onClick={() => dispatch({ type: "SET_TAB", tab: "login" })}>
-              Login
-            </button>
-            <button
-              type="button"
-              className={`py-2.5 px-4 border-none rounded-md font-headline text-[13px] font-semibold cursor-pointer transition-all ${activeTab === "register" ? "bg-surface-lowest text-primary shadow-xs" : "bg-transparent text-on-surface-variant hover:text-on-surface"}`}
-              onClick={() => dispatch({ type: "SET_TAB", tab: "register" })}>
-              Registrasi
-            </button>
-          </div>
+          {/* Tabs (hide registration tab on nutritionist portal) */}
+          {!isNutritionistPortal && (
+            <div className="grid grid-cols-2 bg-surface-container border border-surface-high rounded-md p-1 mb-6">
+              <button
+                type="button"
+                className={`py-2.5 px-4 border-none rounded-md font-headline text-[13px] font-semibold cursor-pointer transition-all ${activeTab === "login" ? "bg-surface-lowest text-primary shadow-xs" : "bg-transparent text-on-surface-variant hover:text-on-surface"}`}
+                onClick={() => dispatch({ type: "SET_TAB", tab: "login" })}>
+                Login
+              </button>
+              <button
+                type="button"
+                className={`py-2.5 px-4 border-none rounded-md font-headline text-[13px] font-semibold cursor-pointer transition-all ${activeTab === "register" ? "bg-surface-lowest text-primary shadow-xs" : "bg-transparent text-on-surface-variant hover:text-on-surface"}`}
+                onClick={() => dispatch({ type: "SET_TAB", tab: "register" })}>
+                Registrasi
+              </button>
+            </div>
+          )}
 
           {/* Messages */}
           {error && (

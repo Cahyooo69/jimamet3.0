@@ -79,6 +79,16 @@ export function useVideoAnalysis() {
   const videoElementRef = useRef<HTMLVideoElement>(null);
   const videoCanvasRef = useRef<HTMLCanvasElement>(null);
   const videoInFlightRef = useRef<boolean>(false);
+  const videoSrcRef = useRef<string | null>(null);
+  videoSrcRef.current = state.videoSrc;
+
+  useEffect(() => {
+    return () => {
+      if (videoSrcRef.current) {
+        URL.revokeObjectURL(videoSrcRef.current);
+      }
+    };
+  }, []);
 
   const resetVideo = useCallback(() => {
     if (state.videoSrc) {
@@ -110,18 +120,21 @@ export function useVideoAnalysis() {
       videoElementRef.current.pause();
       dispatch({ type: "SET_PLAYING", isPlaying: false });
     } else {
-      videoElementRef.current.play();
+      videoElementRef.current.play().catch(() => {});
       dispatch({ type: "SET_PLAYING", isPlaying: true });
     }
   }, [state.isVideoPlaying]);
 
-  // Video processing frame loop via requestAnimationFrame
+  // Video processing frame loop via requestAnimationFrame (throttled below 180/min rate limit)
   useEffect(() => {
     let animId: number;
+    let cancelled = false;
+    let nextDetectAt = 0;
     const offscreen = document.createElement("canvas");
     const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
 
     const processVideoFrame = async () => {
+      if (cancelled) return;
       if (
         state.isVideoPlaying &&
         videoElementRef.current &&
@@ -135,8 +148,10 @@ export function useVideoAnalysis() {
           duration: v.duration || 0,
         });
 
-        if (!videoInFlightRef.current && v.readyState >= 2) {
+        const now = Date.now();
+        if (!videoInFlightRef.current && v.readyState >= 2 && now >= nextDetectAt) {
           videoInFlightRef.current = true;
+          nextDetectAt = now + 450;
           const targetW = 384;
           const aspect = (v.videoHeight || 360) / (v.videoWidth || 480);
           offscreen.width = targetW;
@@ -146,14 +161,16 @@ export function useVideoAnalysis() {
           const frameData = offscreen.toDataURL("image/jpeg", 0.6);
 
           try {
-            const { ok, data } = await apiDetectFrame({
+            const { ok, status, data } = await apiDetectFrame({
               frame: frameData,
               conf: 0.35,
               imgsz: 384,
               fast: true,
             });
-
-            if (ok && data.status === "success") {
+            if (cancelled) return;
+            if (status === 429) {
+              nextDetectAt = Date.now() + 2500;
+            } else if (ok && data.status === "success") {
               const dets: DetectionBox[] = data.detections || [];
               dispatch({ type: "SET_DETECTIONS", detections: dets });
 
@@ -171,7 +188,7 @@ export function useVideoAnalysis() {
         }
       }
 
-      if (state.isVideoPlaying) {
+      if (!cancelled && state.isVideoPlaying) {
         animId = requestAnimationFrame(processVideoFrame);
       }
     };
@@ -180,7 +197,10 @@ export function useVideoAnalysis() {
       animId = requestAnimationFrame(processVideoFrame);
     }
 
-    return () => cancelAnimationFrame(animId);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(animId);
+    };
   }, [state.isVideoPlaying]);
 
   const captureVideoFrame = useCallback(() => {

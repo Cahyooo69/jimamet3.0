@@ -33,6 +33,8 @@ export interface ConsultationChatMessage {
   sender: 'user' | 'nutritionist';
   message: string;
   sent_at: string;
+  status?: 'pending' | 'sent' | 'delivered' | 'read';
+  edited_at?: string | null;
 }
 
 function stripMarkdownInline(text: string): string {

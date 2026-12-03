@@ -6,7 +6,6 @@ export function LandingCategoriesSection() {
       {/* Anchor aliases to guarantee backwards-compatibility */}
       <span id="contoh-menu" className="absolute -top-24" />
       <span id="menu-nusantara" className="absolute -top-24" />
-      <span id="cakupan-menu" className="absolute -top-24" />
       <div className="max-w-300 mx-auto px-5 sm:px-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-end mb-14">
           <div className="lg:col-span-7">

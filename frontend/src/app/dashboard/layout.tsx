@@ -69,29 +69,64 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [userInitial, setUserInitial] = useState("U");
   const [userName, setUserName] = useState("Pasien");
   const [ready, setReady] = useState(false);
+  const [sessionError, setSessionError] = useState("");
 
   useEffect(() => {
-    apiGetMe().then(({ ok, data }) => {
-      const role = data?.role;
-      if (!ok || role === "nutritionist" || role === "ahli_gizi") {
-        router.replace("/login?role=user");
-        return;
-      }
-      if (data?.full_name) {
-        setUserInitial(data.full_name.charAt(0).toUpperCase());
-        setUserName(data.full_name.split(" ")[0]);
-      } else if (data?.username) {
-        setUserInitial(data.username.charAt(0).toUpperCase());
-        setUserName(data.username);
-      }
-      setReady(true);
-    });
+    let active = true;
+    apiGetMe()
+      .then(async ({ ok, status, data }) => {
+        if (!active) return;
+        if (status === 401) {
+          router.replace("/login?role=user");
+          return;
+        }
+        if (!ok) {
+          setSessionError("Gagal memverifikasi sesi. Server sedang sibuk atau jaringan terputus.");
+          return;
+        }
+        const role = data?.role;
+        if (role === "nutritionist" || role === "ahli_gizi") {
+          await apiLogout().catch(() => {});
+          if (active) router.replace("/login?role=user");
+          return;
+        }
+        if (data?.full_name) {
+          setUserInitial(data.full_name.charAt(0).toUpperCase());
+          setUserName(data.full_name.split(" ")[0]);
+        } else if (data?.username) {
+          setUserInitial(data.username.charAt(0).toUpperCase());
+          setUserName(data.username);
+        }
+        setReady(true);
+      })
+      .catch(() => {
+        if (active) setSessionError("Tidak dapat terhubung ke server.");
+      });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const handleLogout = async () => {
-    await apiLogout();
+    await apiLogout().catch(() => {});
     router.replace("/login?role=user");
   };
+
+  if (sessionError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface p-6">
+        <div className="max-w-sm w-full rounded-xl border border-surface-high bg-surface-lowest p-6 text-center">
+          <p className="text-sm font-medium text-on-surface mb-4">{sessionError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-container"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!ready) return <SkeletonLayout />;
 

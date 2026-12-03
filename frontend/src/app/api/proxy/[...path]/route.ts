@@ -74,7 +74,12 @@ async function handler(
     }
 
     const hasBody = ["POST", "PUT", "PATCH"].includes(request.method) && request.body !== null;
-    const timeoutMs = path[0] === "detect-video" ? 90000 : 30000;
+    const timeoutMs =
+      path[0] === "detect-video"
+        ? 90000
+        : path[0] === "detect-food" || (path[0] === "coach" && path[path.length - 1] === "chat")
+        ? 60000
+        : 30000;
     const isMultipart = contentType?.toLowerCase().includes("multipart/form-data") ?? false;
     const contentLength = request.headers.get("content-length");
     const maxBytes = isMultipart ? MAX_MULTIPART_BYTES : MAX_BUFFERED_BYTES;

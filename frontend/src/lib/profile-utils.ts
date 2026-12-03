@@ -6,7 +6,7 @@ export interface ProfileData {
   weight: string;
   height: string;
   gender: "male" | "female";
-  activityLevel: "sedentary" | "light" | "moderate" | "active" | "very_active";
+  activityLevel: "sedentary" | "light" | "moderate" | "active" | "veryActive" | "very_active";
   goal: "lose" | "maintain" | "gain";
 }
 
@@ -61,22 +61,25 @@ export function calculateBMR(
   return Math.round(gender === "male" ? base + 5 : base - 161);
 }
 
+export const MIN_SAFE_CALORIES = 1200;
+
 export function calculateTDEE(
   bmr: number,
   activityLevel: ProfileData["activityLevel"],
   goal: ProfileData["goal"]
 ): number {
-  const multipliers: Record<ProfileData["activityLevel"], number> = {
+  const multipliers: Record<string, number> = {
     sedentary: 1.2,
     light: 1.375,
     moderate: 1.55,
     active: 1.725,
+    veryActive: 1.9,
     very_active: 1.9,
   };
 
-  const maintenance = Math.round(bmr * (multipliers[activityLevel] || 1.2));
+  const maintenance = bmr * (multipliers[activityLevel] || 1.2);
 
-  if (goal === "lose") return Math.round(maintenance - 500);
-  if (goal === "gain") return Math.round(maintenance + 500);
-  return maintenance;
+  if (goal === "lose") return Math.max(MIN_SAFE_CALORIES, Math.round(maintenance - 400));
+  if (goal === "gain") return Math.max(MIN_SAFE_CALORIES, Math.round(maintenance + 400));
+  return Math.max(MIN_SAFE_CALORIES, Math.round(maintenance));
 }

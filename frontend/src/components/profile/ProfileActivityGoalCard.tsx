@@ -33,9 +33,9 @@ export function ProfileActivityGoalCard({ profile, fieldInputClass, onChange }: 
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-semibold text-on-surface">Target Berat Badan</label>
           <select value={profile.goal} onChange={(e) => onChange("goal", e.target.value)} className={fieldInputClass}>
-            <option value="lose">Defisit Kalori (-500 kkal)</option>
+            <option value="lose">Defisit Kalori (-400 kkal)</option>
             <option value="maintain">Pemeliharaan (Maintenance)</option>
-            <option value="gain">Surplus Kalori (+500 kkal)</option>
+            <option value="gain">Surplus Kalori (+400 kkal)</option>
           </select>
         </div>
       </div>

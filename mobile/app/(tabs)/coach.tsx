@@ -263,14 +263,24 @@ export default function CoachScreen() {
 
   const onRefreshChat = async () => {
     setRefreshing(true);
-    await Promise.all([loadSessions(), loadConsultations()]);
-    if (sessionId) {
-      const detail = await apiGetCoachSession(sessionId);
-      if (detail.ok && Array.isArray(detail.data?.messages)) {
-        setMessages(detail.data.messages.length > 0 ? detail.data.messages : [createWelcomeMessage()]);
+    const targetSessionId = activeSessionRef.current;
+    try {
+      await Promise.all([loadSessions(), loadConsultations()]);
+      if (targetSessionId) {
+        const detail = await apiGetCoachSession(targetSessionId);
+        if (
+          activeSessionRef.current === targetSessionId &&
+          detail.ok &&
+          Array.isArray(detail.data?.messages)
+        ) {
+          setMessages(detail.data.messages.length > 0 ? detail.data.messages : [createWelcomeMessage()]);
+        }
       }
+    } catch {
+      // Refresh errors keep existing chat state cleanly
+    } finally {
+      setRefreshing(false);
     }
-    setRefreshing(false);
   };
 
   const onRefreshConsultations = async () => {
@@ -454,7 +464,7 @@ export default function CoachScreen() {
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         if (!customText) setInput(textToSend);
-        showDialog({ title: 'Error', message: data?.error || 'NutriCoach tidak merespons.', tone: 'danger' });
+        showDialog({ title: 'Error', message: data?.error || data?.detail || 'NutriCoach tidak merespons.', tone: 'danger' });
       }
     } catch (err: any) {
       if (!activeId || activeSessionRef.current === activeId) {
@@ -518,7 +528,7 @@ export default function CoachScreen() {
       } else {
         showDialog({
           title: 'Error',
-          message: res.data?.error || 'Gagal membuat permintaan konsultasi.',
+          message: res.data?.error || res.data?.detail || 'Gagal membuat permintaan konsultasi.',
           tone: 'danger',
         });
       }
@@ -561,7 +571,7 @@ export default function CoachScreen() {
       } else {
         showDialog({
           title: 'Error',
-          message: res.data?.error || 'Gagal membuat sesi konsultasi baru.',
+          message: res.data?.error || res.data?.detail || 'Gagal membuat sesi konsultasi baru.',
           tone: 'danger',
         });
       }

@@ -342,11 +342,17 @@ export function useCameraStream() {
 
         const offscreen = document.createElement("canvas");
         const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
+        let nextHttpAllowedAt = 0;
 
         cameraIntervalRef.current = setInterval(async () => {
           if (sessionIdRef.current !== mySessionId) return;
           if (!cameraVideoRef.current || cameraVideoRef.current.readyState < 2) return;
           if (cameraInFlightRef.current) return;
+
+          const usingWs = Boolean(ws && ws.readyState === WebSocket.OPEN && !useFallback);
+          const now = Date.now();
+          // Keep HTTP fallback safely below Django detect_frame 180/min throttle
+          if (!usingWs && now < nextHttpAllowedAt) return;
 
           const video = cameraVideoRef.current;
           const targetW = resolutionPresetRef.current;
@@ -360,7 +366,6 @@ export function useCameraStream() {
           const frameData = offscreen.toDataURL("image/jpeg", 0.65);
           const sendTs = Date.now();
 
-          const now = Date.now();
           const prev = lastFrameTimeRef.current;
           lastFrameTimeRef.current = now;
           if (prev > 0 && now > prev) {
@@ -370,25 +375,35 @@ export function useCameraStream() {
 
           cameraInFlightRef.current = true;
 
-          if (ws && ws.readyState === WebSocket.OPEN && !useFallback) {
-            ws.send(
-              JSON.stringify({
-                frame: frameData,
-                ts: sendTs,
-                conf: 0.35,
-                imgsz: targetW,
-                fast: true,
-              })
-            );
-          } else {
+          if (usingWs && ws) {
             try {
-              const { ok, data } = await apiDetectFrame({
+              ws.send(
+                JSON.stringify({
+                  frame: frameData,
+                  ts: sendTs,
+                  conf: 0.35,
+                  imgsz: targetW,
+                  fast: true,
+                })
+              );
+            } catch {
+              useFallback = true;
+              cameraInFlightRef.current = false;
+            }
+          } else {
+            nextHttpAllowedAt = Date.now() + 450;
+            try {
+              const { ok, status, data } = await apiDetectFrame({
                 frame: frameData,
                 conf: 0.35,
                 imgsz: targetW,
                 fast: true,
               });
               if (sessionIdRef.current !== mySessionId) return;
+              if (status === 429) {
+                nextHttpAllowedAt = Date.now() + 2500;
+                return;
+              }
               if (ok && data.status === "success") {
                 const dets: DetectionBox[] = data.detections || [];
                 const avgFps =
@@ -521,6 +536,7 @@ export function useCameraStream() {
       detections,
       topDetection: top,
       personDetected: state.cameraPersonDetected,
+      isMirrored: state.cameraFacing === "user",
     };
   }, [state.cameraFacing, state.cameraDetections, state.cameraPersonDetected, stopCameraStream]);
 

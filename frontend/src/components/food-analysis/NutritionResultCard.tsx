@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnalysisResult } from "@/lib/food-detection";
 import { MAX_PORTION_GRAMS, MIN_PORTION_GRAMS } from "@/lib/food-analysis-utils";
 
@@ -33,6 +33,9 @@ export function NutritionResultCard({
   onReset,
 }: NutritionResultCardProps) {
   const [draftGrams, setDraftGrams] = useState<string | null>(null);
+  useEffect(() => {
+    setDraftGrams(null);
+  }, [result.foodName, basePortionGrams]);
   const unit = result.baseNutrition?.servingUnit || "g";
   const displayedGrams = draftGrams ?? String(portionGrams);
 

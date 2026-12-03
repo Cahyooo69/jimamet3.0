@@ -15,7 +15,33 @@ export interface ConsultationItem {
   nutritionist_notes?: string;
   status: ConsultationStatus;
   handled_by?: string;
+  handled_by_id?: string;
   created_at: string;
+}
+
+export interface CurrentNutritionist {
+  id?: string;
+  username?: string;
+  full_name?: string;
+}
+
+function isOwnedByOtherNutritionist(
+  item: ConsultationItem,
+  me: CurrentNutritionist | null | undefined
+): boolean {
+  if (!me) return false;
+  const handlerId = (item.handled_by_id || "").trim();
+  const handlerName = (item.handled_by || "").trim().toLowerCase();
+  if (!handlerId && !handlerName) return false;
+  if (handlerId) {
+    return me.id ? handlerId !== String(me.id) : true;
+  }
+  const myNames = new Set(
+    [me.full_name, me.username]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase())
+  );
+  return !myNames.has(handlerName);
 }
 
 function getEffectiveStatus(item: ConsultationItem): ConsultationStatus {
@@ -39,14 +65,23 @@ function formatDate(iso: string) {
       month: "short",
       year: "numeric",
       hour: "2-digit",
-      minute: "2-digit"
+      minute: "2-digit",
+      timeZone: "Asia/Jakarta"
     });
   } catch {
     return iso;
   }
 }
 
-export function ConsultationListView({ initialConsultations, initialFilter = "semua" }: { initialConsultations: ConsultationItem[]; initialFilter?: ConsultationFilter }) {
+export function ConsultationListView({
+  initialConsultations,
+  initialFilter = "semua",
+  currentNutritionist = null,
+}: {
+  initialConsultations: ConsultationItem[];
+  initialFilter?: ConsultationFilter;
+  currentNutritionist?: CurrentNutritionist | null;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<ConsultationItem[]>(initialConsultations);
   const [filter, setFilter] = useState<ConsultationFilter>(initialFilter);
@@ -55,11 +90,14 @@ export function ConsultationListView({ initialConsultations, initialFilter = "se
 
   const handleRefresh = useCallback(async () => {
     setLoading(true);
-    const { ok, data } = await apiListConsultations();
-    if (ok && Array.isArray(data)) {
-      setItems(data);
+    try {
+      const { ok, data } = await apiListConsultations();
+      if (ok && Array.isArray(data)) {
+        setItems(data);
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   const handleTakeOver = useCallback(
@@ -204,9 +242,18 @@ export function ConsultationListView({ initialConsultations, initialFilter = "se
               const baseStyle = statusStyle[effStatus];
               const badgeLabel = effStatus === "active" && item.handled_by ? `Ditangani: ${item.handled_by}` : baseStyle.label;
               const isBusy = busyId === item.id;
+              const lockedByOther = isOwnedByOtherNutritionist(item, currentNutritionist);
 
               return (
-                <div key={item.id} onClick={() => router.push(`/ahli-gizi/pasien/${item.id}`)} className="flex flex-wrap items-center justify-between gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors hover:bg-surface-low last:border-b-0 cursor-pointer">
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    if (!lockedByOther) router.push(`/ahli-gizi/pasien/${item.id}`);
+                  }}
+                  className={`flex flex-wrap items-center justify-between gap-4 rounded-lg border-b border-surface-container px-2 py-4 transition-colors last:border-b-0 ${
+                    lockedByOther ? "opacity-75 cursor-not-allowed bg-surface-low/40" : "hover:bg-surface-low cursor-pointer"
+                  }`}
+                >
                   <div className="flex min-w-0 flex-1 items-start gap-4">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/8 font-headline text-base font-bold text-primary">{item.full_name?.[0]?.toUpperCase() ?? "P"}</div>
 
@@ -220,6 +267,11 @@ export function ConsultationListView({ initialConsultations, initialFilter = "se
                         <span className="inline-block rounded-md px-2.5 py-0.5 font-mono text-[11px] font-semibold" style={{ background: baseStyle.bg, color: baseStyle.color }}>
                           {badgeLabel}
                         </span>
+                        {lockedByOther && (
+                          <span className="inline-block rounded-md bg-surface-high px-2 py-0.5 font-mono text-[10px] font-semibold text-on-surface-variant">
+                            Terkunci (Ahli Gizi Lain)
+                          </span>
+                        )}
                         {item.nutritionist_notes?.trim() && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-surface-low px-2 py-0.5 font-mono text-[10px] font-medium text-on-surface-variant border border-surface-high">
                             <svg className="w-3 h-3 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -234,64 +286,66 @@ export function ConsultationListView({ initialConsultations, initialFilter = "se
                   </div>
 
                   {/* ── Direct Status Actions ── */}
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {effStatus === "pending" && (
-                      <>
-                        <button onClick={(e) => handleTakeOver(item, e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
-                          Tangani
-                        </button>
-                        <button
-                          onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
-                          disabled={isBusy}
-                          className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
-                          Batalkan
-                        </button>
-                      </>
-                    )}
+                  {!lockedByOther && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {effStatus === "pending" && (
+                        <>
+                          <button onClick={(e) => handleTakeOver(item, e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                            Tangani
+                          </button>
+                          <button
+                            onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
+                            disabled={isBusy}
+                            className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
+                            Batalkan
+                          </button>
+                        </>
+                      )}
 
-                    {effStatus === "active" && (
-                      <>
+                      {effStatus === "active" && (
+                        <>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              router.push(`/ahli-gizi/pasien/${item.id}`);
+                            }}
+                            className="cursor-pointer rounded-md bg-macro-fat px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90">
+                            Lanjutkan Chat
+                          </button>
+                          <button onClick={(e) => handleQuickStatus(item.id, "completed", e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
+                            Selesaikan
+                          </button>
+                          <button
+                            onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
+                            disabled={isBusy}
+                            className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
+                            Batalkan
+                          </button>
+                        </>
+                      )}
+
+                      {(effStatus === "completed" || effStatus === "cancelled") && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             router.push(`/ahli-gizi/pasien/${item.id}`);
                           }}
-                          className="cursor-pointer rounded-md bg-macro-fat px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90">
-                          Lanjutkan Chat
+                          className="cursor-pointer rounded-md border border-surface-high bg-surface-low px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:bg-surface-high hover:text-on-surface">
+                          Lihat Detail
                         </button>
-                        <button onClick={(e) => handleQuickStatus(item.id, "completed", e)} disabled={isBusy} className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50">
-                          Selesaikan
-                        </button>
-                        <button
-                          onClick={(e) => handleQuickStatus(item.id, "cancelled", e)}
-                          disabled={isBusy}
-                          className="cursor-pointer rounded-md border border-surface-high bg-surface-lowest px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:border-error/30 hover:bg-error-container hover:text-error disabled:opacity-50">
-                          Batalkan
-                        </button>
-                      </>
-                    )}
+                      )}
 
-                    {(effStatus === "completed" || effStatus === "cancelled") && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          router.push(`/ahli-gizi/pasien/${item.id}`);
-                        }}
-                        className="cursor-pointer rounded-md border border-surface-high bg-surface-low px-2.5 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:bg-surface-high hover:text-on-surface">
-                        Lihat Detail
+                      <button onClick={(e) => handleDelete(item.id, e)} disabled={isBusy} title="Hapus Konsultasi" className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="3 6 5 6 21 6" />
+                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                        </svg>
                       </button>
-                    )}
-
-                    <button onClick={(e) => handleDelete(item.id, e)} disabled={isBusy} title="Hapus Konsultasi" className="flex cursor-pointer items-center justify-center rounded-md p-1.5 text-outline transition-colors hover:bg-error-container hover:text-error disabled:opacity-50">
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      <svg className="w-4 h-4 text-outline shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="9 18 15 12 9 6" />
                       </svg>
-                    </button>
-                    <svg className="w-4 h-4 text-outline shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -69,7 +69,7 @@ export function LandingFooter({ currentYear }: LandingFooterProps) {
               <Link href="/login?tab=register" className="text-sm text-outline hover:text-primary transition-colors">
                 Daftar Pengguna Baru
               </Link>
-              <Link href="/login" className="text-sm text-outline hover:text-primary transition-colors">
+              <Link href="/login?role=ahli_gizi" className="text-sm text-outline hover:text-primary transition-colors">
                 Portal Ahli Gizi
               </Link>
             </div>

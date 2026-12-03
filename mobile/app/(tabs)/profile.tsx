@@ -133,7 +133,7 @@ export default function ProfileScreen() {
         isDirtyRef.current = false;
         showDialog({ title: 'Tersimpan', message: 'Profil berhasil diperbarui.', tone: 'success' });
       } else {
-        showDialog({ title: 'Error', message: data?.error || 'Gagal menyimpan profil.', tone: 'danger' });
+        showDialog({ title: 'Error', message: data?.error || data?.detail || 'Gagal menyimpan profil.', tone: 'danger' });
       }
     } catch {
       showDialog({ title: 'Koneksi Error', message: 'Terjadi kesalahan jaringan.', tone: 'danger' });

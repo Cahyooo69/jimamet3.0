@@ -15,11 +15,17 @@ export interface MealRecord {
   imageUrl: string | null;
 }
 
+const WIB_TIMEZONE = "Asia/Jakarta";
+
 export function formatDate(isoStr: string): string {
   try {
     const d = new Date(isoStr);
-    const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-    return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+    return d.toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: WIB_TIMEZONE,
+    });
   } catch {
     return isoStr;
   }
@@ -28,7 +34,11 @@ export function formatDate(isoStr: string): string {
 export function formatTime(isoStr: string): string {
   try {
     const d = new Date(isoStr);
-    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: WIB_TIMEZONE,
+    });
   } catch {
     return "-";
   }

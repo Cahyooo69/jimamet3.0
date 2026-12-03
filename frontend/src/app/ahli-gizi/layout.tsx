@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { apiGetMe, apiListFoodRequests, apiLogout } from "@/lib/api";
+import { apiGetMe, apiListConsultations, apiListFoodRequests, apiLogout } from "@/lib/api";
 
 const MIN_MENU_WIDTH = 180;
 const MAX_MENU_WIDTH = 360;
@@ -15,6 +15,8 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const pathname = usePathname();
   const [user, setUser] = useState<{ full_name?: string; specialization?: string; spesialisasi?: string } | null>(null);
   const [pendingCatalogCount, setPendingCatalogCount] = useState(0);
+  const [pendingConsultCount, setPendingConsultCount] = useState(0);
+  const [sessionError, setSessionError] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(true);
   const [menuWidth, setMenuWidth] = useState(DEFAULT_MENU_WIDTH);
@@ -22,14 +24,32 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   const draggingRef = useRef(false);
 
   useEffect(() => {
-    apiGetMe().then(({ ok, data }) => {
-      const role = data?.role;
-      if (!ok || (role !== "nutritionist" && role !== "ahli_gizi")) {
-        router.replace("/login?role=ahli_gizi");
-        return;
-      }
-      setUser(data);
-    });
+    let active = true;
+    apiGetMe()
+      .then(async ({ ok, status, data }) => {
+        if (!active) return;
+        if (status === 401) {
+          router.replace("/login?role=ahli_gizi");
+          return;
+        }
+        if (!ok) {
+          setSessionError("Gagal memverifikasi sesi portal Ahli Gizi.");
+          return;
+        }
+        const role = data?.role;
+        if (role !== "nutritionist" && role !== "ahli_gizi") {
+          await apiLogout().catch(() => {});
+          if (active) router.replace("/login?role=ahli_gizi");
+          return;
+        }
+        setUser(data);
+      })
+      .catch(() => {
+        if (active) setSessionError("Tidak dapat terhubung ke server.");
+      });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   useEffect(() => {
@@ -42,12 +62,25 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
           }
         })
         .catch(() => {});
+      apiListConsultations()
+        .then(({ ok, data }) => {
+          if (active && ok && Array.isArray(data)) {
+            const pending = data.filter(
+              (c: { status?: string; handled_by?: string }) =>
+                c.status === "pending" && !c.handled_by?.trim()
+            ).length;
+            setPendingConsultCount(pending);
+          }
+        })
+        .catch(() => {});
     };
     loadCounts();
     const timer = setInterval(loadCounts, 30000);
+    window.addEventListener("ag-badges-refresh", loadCounts);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener("ag-badges-refresh", loadCounts);
     };
   }, [pathname]);
 
@@ -78,9 +111,25 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
   }, []);
 
   const handleLogout = async () => {
-    await apiLogout();
+    await apiLogout().catch(() => {});
     router.replace("/login?role=ahli_gizi");
   };
+
+  if (sessionError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface p-6">
+        <div className="max-w-sm w-full rounded-xl border border-surface-high bg-surface-lowest p-6 text-center">
+          <p className="text-sm font-medium text-on-surface mb-4">{sessionError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-container"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const navItems = [
     {
@@ -99,7 +148,7 @@ export default function AhliGiziLayout({ children }: { children: React.ReactNode
     {
       href: "/ahli-gizi/pasien",
       label: "Konsultasi Pasien",
-      badge: 0,
+      badge: pendingConsultCount,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />

@@ -300,7 +300,7 @@ export function ManualFoodTab({
       {showMyRequests && requests.length > 0 && (
         <View style={styles.myReqList}>
           <Text style={styles.myReqTitle}>Status Pengajuan Makanan Saya</Text>
-          {requests.slice(0, 6).map((r) => {
+          {requests.map((r) => {
             const grams = Math.max(10, Math.round(r.serving_grams || 100));
             const cals = Math.round(((Number(r.calories_100g) || 0) * grams) / 100);
             return (
