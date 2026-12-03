@@ -320,6 +320,12 @@ class DetectionStreamConsumer(_SessionRevocationMixin, AsyncWebsocketConsumer):
             else:
                 cls._active_sockets_by_user[uid] = remaining
 
+    async def __call__(self, scope, receive, send):
+        try:
+            return await super().__call__(scope, receive, send)
+        finally:
+            self._release_socket_slot()
+
     async def _force_close(self, code: int):
         self._release_socket_slot()
         await super()._force_close(code=code)

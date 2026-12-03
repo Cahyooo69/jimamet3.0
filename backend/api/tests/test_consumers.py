@@ -522,6 +522,29 @@ class TestWebSocketConsumers(unittest.TestCase):
         with self.assertRaises(ValueError):
             DetectionService.load_image(buf.getvalue(), max_pixels=DetectionStreamConsumer.WS_MAX_FRAME_PIXELS)
 
+    def test_detection_stream_ws_releases_slot_on_unexpected_consumer_crash(self):
+        """If Redis/ASGI raises inside __call__ without firing disconnect(), socket slot must still be released."""
+        from channels.generic.websocket import AsyncWebsocketConsumer
+        from api.consumers import DetectionStreamConsumer
+
+        consumer = DetectionStreamConsumer()
+        consumer.ws_user = {"id": "user-crash"}
+        consumer._counted_socket = True
+        DetectionStreamConsumer._total_active_sockets = 1
+        DetectionStreamConsumer._active_sockets_by_user["user-crash"] = 1
+
+        async def _boom(_self, _scope, _receive, _send):
+            raise TimeoutError("Simulated Redis brpop timeout")
+
+        async def run():
+            with patch.object(AsyncWebsocketConsumer, "__call__", _boom):
+                with self.assertRaises(TimeoutError):
+                    await consumer({}, None, None)
+
+        async_to_sync(run)()
+        self.assertEqual(DetectionStreamConsumer._total_active_sockets, 0)
+        self.assertNotIn("user-crash", DetectionStreamConsumer._active_sockets_by_user)
+
 
 if __name__ == "__main__":
     unittest.main()

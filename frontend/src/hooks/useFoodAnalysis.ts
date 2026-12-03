@@ -15,6 +15,23 @@ import {
 } from "@/lib/food-analysis-utils";
 import { type CatalogFoodItem, apiCreateFoodRecord, apiDetectFood } from "@/lib/api";
 
+// Decode canvas data URLs in memory so CSP connect-src ('self' ws: wss:) never blocks camera snapshots
+function dataUrlToFile(dataUrl: string, fileName: string): File {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) {
+    throw new Error("Format data gambar tidak valid.");
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const mimeMatch = /data:([^;]+);base64/i.exec(header);
+  const mimeType = mimeMatch?.[1] || "image/jpeg";
+  const bin = atob(dataUrl.slice(commaIdx + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new File([bytes], fileName, { type: mimeType });
+}
+
 export function useFoodAnalysis() {
   const camera = useCameraStream();
   const video = useVideoAnalysis();
@@ -244,6 +261,14 @@ export function useFoodAnalysis() {
     setSelectedImage(snap.snapshotUrl);
     setFileName("Snapshot Kamera");
 
+    let snapshotFile: File | null = null;
+    try {
+      snapshotFile = dataUrlToFile(snap.snapshotUrl, "snapshot.jpg");
+      setSelectedFile(snapshotFile);
+    } catch {
+      setSelectedFile(null);
+    }
+
     if (snap.topDetection) {
       applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));
       const currentDets = snap.detections;
@@ -256,16 +281,11 @@ export function useFoodAnalysis() {
       }, 150);
     } else if (snap.personDetected) {
       alert("Kamera mendeteksi wajah/orang, bukan makanan. Silakan arahkan kamera ke hidangan makanan Anda.");
-    } else {
+    } else if (snapshotFile) {
       // Fall back to full image detection so manual shutter still works before live detection settles
-      try {
-        const blob = await (await fetch(snap.snapshotUrl)).blob();
-        const snapshotFile = new File([blob], "snapshot.jpg", { type: "image/jpeg" });
-        setSelectedFile(snapshotFile);
-        await analyzeFile(snapshotFile);
-      } catch {
-        alert("Tidak ada makanan yang terdeteksi pada frame ini. Coba arahkan kamera lebih dekat.");
-      }
+      await analyzeFile(snapshotFile);
+    } else {
+      alert("Gagal membaca tangkapan kamera. Silakan coba lagi.");
     }
   }, [camera, applyBaseResult, analyzeFile]);
 
@@ -274,6 +294,11 @@ export function useFoodAnalysis() {
     if (!snap) return;
 
     setSelectedImage(snap.snapshotUrl);
+    try {
+      setSelectedFile(dataUrlToFile(snap.snapshotUrl, "video-frame.jpg"));
+    } catch {
+      setSelectedFile(null);
+    }
 
     if (snap.topDetection) {
       applyBaseResult(buildAnalysisResultFromDetection(snap.topDetection));

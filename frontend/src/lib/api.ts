@@ -135,7 +135,9 @@ async function apiFetch(
     ...(options.headers as Record<string, string>),
   };
 
-  const res = await fetch(`/api/proxy${endpoint}`, {
+  // Strip trailing slash before query/end so Next.js doesn't 308-redirect every proxy call
+  const normalizedEndpoint = endpoint.replace(/\/+(?=\?|$)/, "");
+  const res = await fetch(`/api/proxy${normalizedEndpoint}`, {
     ...options,
     headers,
   });

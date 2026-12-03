@@ -103,7 +103,16 @@ if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {"hosts": [REDIS_CHANNELS_URL]},
+            "CONFIG": {
+                "hosts": [
+                    {
+                        "address": REDIS_CHANNELS_URL,
+                        # redis-py 8.x defaults socket_timeout=5s, colliding with channels_redis brpop_timeout=5s
+                        "socket_timeout": 30,
+                        "socket_connect_timeout": 5,
+                    }
+                ]
+            },
         }
     }
 else:
